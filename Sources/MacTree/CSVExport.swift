@@ -55,7 +55,7 @@ enum CSVExport {
     /// progress in the status text, then installs the tree through `AppModel.loadImportedTree`.
     static func importCSV(from url: URL, window: NSWindow?) {
         let model = AppModel.shared
-        model.beginImport(name: url.lastPathComponent)
+        guard model.beginImport(name: url.lastPathComponent) else { return }
         let start = Date()
         DispatchQueue.global(qos: .userInitiated).async {
             var lastReport = Date()
@@ -68,6 +68,10 @@ enum CSVExport {
                 }
             }
             DispatchQueue.main.async {
+                guard model.isImporting else {
+                    if case .success(let res) = result { AppModel.releaseInBackground(res) }
+                    return
+                }
                 switch result {
                 case .success(let res):
                     let text = "Imported \(url.lastPathComponent) in \(Format.seconds(Date().timeIntervalSince(start)))"

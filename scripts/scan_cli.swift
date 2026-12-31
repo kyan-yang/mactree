@@ -1,7 +1,7 @@
 // Command-line harness for the MacTree scanner (no UI). Build with scripts/verify_scan.sh or:
 //   mkdir -p build/cli && cp scripts/scan_cli.swift build/cli/main.swift && \
 //   swiftc -O -wmo -o build/scan_cli build/cli/main.swift \
-//       Sources/MacTree/{Scanner,FSNode,FileTypes,Volumes,Formatting,CSVExport,ChangeTracker,ScanCache,ChangeMarker}.swift
+//       Sources/MacTree/{DiskAccess,Scanner,FSNode,FileTypes,Volumes,Formatting,CSVExport,ChangeTracker,ScanCache,ChangeMarker}.swift
 // (swiftc only accepts top-level code in a file called main.swift.)
 //
 // Usage:
@@ -9,7 +9,7 @@
 //                   [--export FILE] [--import FILE]
 //   scan_cli --deep-test DEPTH [--naive]     synthetic tree teardown test
 //   scan_cli --volumes                        print Volumes.mounted()
-//   scan_cli --fda                            print the Full Disk Access heuristic
+//   scan_cli --fda                            check this process's effective Full Disk Access
 //
 // Prints one "RESULT" line with files, folders, size, allocated, errors and duration, one "SUBTREE" line per
 // --subtree path (counts of that folder inside the scan), and RSS figures when --rss is given.
@@ -25,7 +25,12 @@ final class AppModel {
     var imported: ScanResult?
     var importedStatus = ""
     func setStatusText(_ text: String, fraction: Double? = nil) { /* progress; quiet in the harness */ }
-    func beginImport(name: String) {}
+    var isImporting = true
+    func beginImport(name: String) -> Bool { true }
+    static func releaseInBackground(_ result: ScanResult) { FSNode.releaseTree(result.root) }
+    func failImport(message: String) { importedStatus = message }
+    func beginExport(root: FSNode) {}
+    func endExport(root: FSNode) {}
     func loadImportedTree(_ result: ScanResult, statusText: String) { imported = result; importedStatus = statusText }
 }
 
@@ -106,11 +111,7 @@ if showVolumes {
 }
 
 if showFDA {
-    let home = NSHomeDirectory()
-    for p in ["Library/Mail", "Library/Safari", "Library/Messages", "Library/Cookies"] {
-        let d = opendir(home + "/" + p)
-        if let d = d { closedir(d); print("\(p): readable") } else { print("\(p): errno \(errno) (\(String(cString: strerror(errno))))") }
-    }
+    print("Full Disk Access for this process: \(DiskAccess.current())")
     exit(0)
 }
 

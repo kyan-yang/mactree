@@ -350,6 +350,7 @@ enum ScanCache {
             // DFS stack: (directory, children still to read)
             var stack: [(FSNode, UInt32)] = []
             stack.reserveCapacity(256)
+            var unreadablePaths = Set<String>()
             var pendingRootChildren: UInt32 = 0
             var index: UInt64 = 0
             var childBuffers: [[FSNode]] = []      // parallel to `stack`: children collected so far
@@ -398,7 +399,11 @@ enum ScanCache {
                         }
                         node.flags = flags; node.extIndex = extIndex
                         node.size = size; node.allocated = alloc; node.modified = modified
-                        if kind == .directory { node.fileCount = fileCount; node.folderCount = folderCount }
+                        if kind == .directory {
+                            node.fileCount = fileCount
+                            node.folderCount = folderCount
+                            if flags.contains(.accessDenied) { unreadablePaths.insert(DiskScanner.normalizePath(node.path)) }
+                        }
                         if needIndex { nodes.append(node) }
                         if index > 0 { childBuffers[childBuffers.count - 1].append(node) }
                         if kind == .directory && childCount > 0 {
@@ -438,10 +443,11 @@ enum ScanCache {
                 hardLinks[HardLinkKey(dev: l.dev, fileID: l.fileID)] = ObjectIdentifier(nodes[Int(l.nodeIndex)])
             }
             let state = DiskScanner.makeState(rootPath: header.rootPath, hardLinks: hardLinks)
+            state.unreadablePaths = unreadablePaths
             let volume = Volumes.info(forPath: header.rootPath)
             let result = ScanResult(root: root, rootPath: header.rootPath, volume: volume, isVolumeScan: header.isVolumeScan,
                                     duration: 0, fileCount: Int(root.fileCount), folderCount: Int(root.folderCount),
-                                    errorCount: Int(header.errorCount), cancelled: false, extensions: extensions,
+                                    errorCount: unreadablePaths.count, cancelled: false, extensions: extensions,
                                     nameStorage: [arena], state: state)
             return (result, header)
         }

@@ -337,7 +337,7 @@ final class TreeViewController: NSViewController, NSOutlineViewDataSource, NSOut
             cell.setText(TreeViewController.singleLine(model.displayName(for: node)), mark: node.isSynthetic ? [] : node.flags)
             resetLabelEditing(cell.label)
             return cell
-        case .percent:
+        case .percent where !node.flags.contains(.accessDenied):
             let cell = (outlineView.makeView(withIdentifier: col.identifier, owner: nil) as? PercentBarCell) ?? PercentBarCell(frame: .zero)
             cell.identifier = col.identifier
             let p = node.percentOfParent
@@ -345,10 +345,11 @@ final class TreeViewController: NSViewController, NSOutlineViewDataSource, NSOut
             cell.text = Format.percent(p)
             return cell
         default:
-            let cell = (outlineView.makeView(withIdentifier: col.identifier, owner: nil) as? GridTextCell) ?? GridTextCell(frame: .zero)
-            cell.identifier = col.identifier
+            let reuseID = id == .percent ? NSUserInterfaceItemIdentifier("unreadable") : col.identifier
+            let cell = (outlineView.makeView(withIdentifier: reuseID, owner: nil) as? GridTextCell) ?? GridTextCell(frame: .zero)
+            cell.identifier = reuseID
             cell.label.font = Theme.font
-            cell.label.alignment = col.headerCell.alignment
+            cell.label.alignment = id == .percent ? .center : col.headerCell.alignment
             cell.label.stringValue = text(for: node, column: id)
             return cell
         }
@@ -361,6 +362,13 @@ final class TreeViewController: NSViewController, NSOutlineViewDataSource, NSOut
     }
 
     private func text(for node: FSNode, column: ColumnID) -> String {
+        if node.flags.contains(.accessDenied) {
+            switch column {
+            case .percent: return "Unreadable"
+            case .size, .allocated, .items, .files, .folders: return "—"
+            default: break
+            }
+        }
         switch column {
         case .size: return Format.size(node.size)
         case .allocated:

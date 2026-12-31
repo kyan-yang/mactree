@@ -150,13 +150,9 @@ final class AboutView: NSView {
         add("MacTree reads directory contents in bulk directly from the file system (getattrlistbulk) across parallel worker threads, scanning an entire APFS volume with millions of files in seconds. \"Size\" is the logical file size; \"Allocated\" is the space actually occupied on disk (compressed and sparse files take less than their logical size).\n")
 
         section("Some folders could not be read?")
-        add("macOS protects folders such as Mail, Messages, Safari, Photos and Time Machine backups, and marks them with a ")
+        add("MacTree marks unreadable folders with ")
         add("!", font: bold)
-        add(" in the Attributes column. To let MacTree see everything, grant it Full Disk Access: ")
-        add("System Settings ▸ Privacy & Security ▸ Full Disk Access", font: bold)
-        add(", add MacTree with the + button and enable it, then rescan (F5). ")
-        add("Open Full Disk Access settings", link: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
-        add("\n")
+        add(" in the Attributes column. Their contents may be missing from the totals. Full Disk Access doesn’t override every file permission. Check the folder’s permissions in Finder, then click Rescan.\n")
 
         section("Keyboard shortcuts")
         row("F3 / ⌘O", "Select drive or folder", "⌘R", "Scan")
@@ -185,7 +181,7 @@ final class AboutView: NSView {
 
         section("Attributes")
         let a = para(tabs: [30])
-        for (k, d) in [("H", "hidden"), ("R", "read-only (locked)"), ("S", "system (SIP protected)"), ("C", "compressed (APFS)"), ("L", "symbolic link"), ("P", "package / application bundle"), ("!", "folder could not be read (no permission)")] {
+        for (k, d) in [("H", "hidden"), ("R", "read-only (locked)"), ("S", "system (SIP protected)"), ("C", "compressed (APFS)"), ("L", "symbolic link"), ("P", "package / application bundle"), ("!", "folder could not be read")] {
             add(k, font: bold, style: a); add("\t" + d + "\n", style: a)
         }
 

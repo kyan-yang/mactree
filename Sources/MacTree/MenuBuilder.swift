@@ -117,6 +117,21 @@ enum MenuBuilder {
         return it
     }
 
+    static func installSetupMenu() {
+        NSApp.windowsMenu = nil
+        NSApp.helpMenu = nil
+        let main = NSMenu()
+        let appMenu = NSMenu()
+        item(appMenu, "Hide MacTree", #selector(NSApplication.hide(_:)), "h", [.command])
+        item(appMenu, "Close", #selector(NSWindow.performClose(_:)), "w", [.command])
+        appMenu.addItem(.separator())
+        item(appMenu, "Quit MacTree", #selector(NSApplication.terminate(_:)), "q", [.command])
+        let appItem = NSMenuItem()
+        appItem.submenu = appMenu
+        main.addItem(appItem)
+        NSApp.mainMenu = main
+    }
+
     static func installMainMenu() {
         let main = NSMenu()
 
