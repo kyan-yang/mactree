@@ -1,0 +1,32 @@
+name: MacTree first launch
+on:
+  push:
+    branches: [verify/first-scan-13ef807e]
+permissions:
+  contents: read
+jobs:
+  launch:
+    runs-on: macos-26
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install on a fresh Mac
+        run: |
+          sw_vers
+          swift --version
+          test ! -e /Applications/MacTree.app
+          ./build.sh --install
+          codesign --verify --deep --strict /Applications/MacTree.app
+      - name: Launch MacTree
+        run: |
+          mkdir snapshots
+          python3 scripts/first_launch_ci.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: first-launch
+          path: snapshots/
+          retention-days: 2
+      - run: scripts/swift.sh test
