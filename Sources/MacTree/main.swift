@@ -7,7 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static let headless = ProcessInfo.processInfo.environment["MACTREE_HEADLESS"] == "1"
     static let background = ProcessInfo.processInfo.environment["MACTREE_BACKGROUND"] == "1"
     var mainWindowController: MainWindowController!
-    private var launchedWithFile = false
+    private var launchFolder: String?
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         installExitTracing()
@@ -17,6 +17,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         mainWindowController = MainWindowController()
+        let argument = CommandLine.arguments.dropFirst().first { !$0.hasPrefix("-") }
+        let folder = launchFolder ?? argument.flatMap { isFolder($0) ? ($0 as NSString).standardizingPath : nil }
+        mainWindowController.beginLaunch(folder: folder, restore: ProcessInfo.processInfo.environment["MACTREE_NO_RESTORE"] == nil)
         mainWindowController.showWindow(nil)
         if AppDelegate.headless {
             // Verification mode: keep the window off-screen and never steal focus (screenshots come from the SIGUSR1 hook).
@@ -33,19 +36,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             mainWindowController.window?.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
-            DispatchQueue.main.async { [weak self] in
-                AppModel.shared.offerFullDiskAccessAtLaunch(window: self?.mainWindowController.window)
-            }
         }
         if AppDelegate.headless || AppDelegate.background || ProcessInfo.processInfo.environment["MACTREE_ENABLE_DEBUG_HOOKS"] == "1" { installScreenshotHook() }
-        // Scan the path given on the command line, if any (a folder dropped on the Dock icon arrives via openFile).
-        let args = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-") }
-        if let path = args.first, !launchedWithFile {
-            scanIfFolder(path)
-        } else if !launchedWithFile && ProcessInfo.processInfo.environment["MACTREE_NO_RESTORE"] == nil {
-            // Show the last scan the way it was left; what changed since is marked, Rescan refreshes it.
-            AppModel.shared.restoreLastScan()
-        }
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        mainWindowController?.returnedToApp()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -263,20 +259,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        FullDiskAccessPanel.dismiss()
         AppModel.shared.cancelScan()
         mainWindowController?.saveWindowState()
     }
 
     /// Folder dropped on the Dock icon / opened with "Open With".
     func application(_ sender: NSApplication, openFile filename: String) -> Bool {
-        launchedWithFile = true
-        return scanIfFolder(filename)
+        scanIfFolder(filename)
     }
 
     func application(_ sender: NSApplication, openFiles filenames: [String]) {
-        launchedWithFile = true
-        if let f = filenames.first(where: { isFolder($0) }) { scanIfFolder(f) }
-        NSApp.reply(toOpenOrPrint: .success)
+        let opened = filenames.contains(where: scanIfFolder)
+        sender.reply(toOpenOrPrint: opened ? .success : .failure)
     }
 
     private func isFolder(_ path: String) -> Bool {
@@ -289,8 +284,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let p = (path as NSString).standardizingPath
         guard isFolder(p) else { return false }
         if mainWindowController == nil {
-            // openFile can arrive before didFinishLaunching: scan once the window exists
-            DispatchQueue.main.async { [weak self] in self?.scanIfFolder(p) }
+            launchFolder = p
             return true
         }
         AppModel.shared.startScan(path: p)

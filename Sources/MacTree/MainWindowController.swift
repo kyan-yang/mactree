@@ -22,6 +22,11 @@ final class MacTreeWindow: NSWindow {
 /// tab strip (Tree View / File View / About), the views, and the status bar.
 final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeActions, NSMenuItemValidation {
     let model = AppModel.shared
+    private let firstScan = FirstScanView()
+    private let workspace = NSView()
+    private let scanNotice = NSStackView()
+    private let noticeText = makeLabel("")
+    private let reviewAccess = NSButton(title: "Full Disk Access…", target: nil, action: nil)
 
     // Header — left panel
     private let selectLabel = makeLabel("Select:")
@@ -103,6 +108,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
         updateStatusBar()
         applyOptionsToLayout()
         installWheelMonitor()
+        showFirstScan(.ready)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -135,10 +141,31 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
 
     private func buildUI() {
         guard let window = window else { return }
-        let content = DropTargetView(frame: window.contentView?.bounds ?? .zero)
-        content.onDropFolder = { [weak self] path in self?.scanDroppedFolder(path) }
-        window.contentView = content
-        content.wantsLayer = true
+        let root = DropTargetView(frame: window.contentView?.bounds ?? .zero)
+        root.onDropFolder = { [weak self] path in self?.scanDroppedFolder(path) }
+        window.contentView = root
+        root.wantsLayer = true
+        for view in [workspace, firstScan] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            root.addSubview(view)
+            NSLayoutConstraint.activate([
+                view.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+                view.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+                view.topAnchor.constraint(equalTo: root.topAnchor),
+                view.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            ])
+        }
+        firstScan.diskPicker.target = self
+        firstScan.diskPicker.action = #selector(driveChanged(_:))
+        firstScan.scan.target = self
+        firstScan.scan.action = #selector(mtScan(_:))
+        firstScan.folder.target = self
+        firstScan.folder.action = #selector(mtSelectFolder(_:))
+        firstScan.settings.target = self
+        firstScan.settings.action = #selector(mtDiskAccess(_:))
+        firstScan.cancel.target = self
+        firstScan.cancel.action = #selector(mtCancelScan(_:))
+        let content = workspace
 
         let header = buildHeader()
         let filter = buildFilterBar()
@@ -361,11 +388,32 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
         container.addSubview(contentBox)
         container.addSubview(tabStrip)   // on top: the active tab covers the content's top border
         contentBox.addSubview(switchView)
+
+        let retry = NSButton(title: "Rescan", target: self, action: #selector(rescanDisplayedResult))
+        reviewAccess.target = self
+        reviewAccess.action = #selector(mtDiskAccess(_:))
+        scanNotice.translatesAutoresizingMaskIntoConstraints = false
+        scanNotice.spacing = 8
+        scanNotice.alignment = .centerY
+        let warning = NSImageView()
+        warning.image = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: "Incomplete scan")
+        warning.contentTintColor = .systemOrange
+        scanNotice.addArrangedSubview(warning)
+        scanNotice.addArrangedSubview(noticeText)
+        for button in [reviewAccess, retry] {
+            button.bezelStyle = .rounded
+            button.controlSize = .small
+            scanNotice.addArrangedSubview(button)
+        }
+        scanNotice.isHidden = true
+        container.addSubview(scanNotice)
         tabStripHeight = tabStrip.heightAnchor.constraint(equalToConstant: Theme.controlHeight + 2)
         NSLayoutConstraint.activate([
             tabStrip.topAnchor.constraint(equalTo: container.topAnchor),
             tabStrip.leadingAnchor.constraint(equalTo: container.leadingAnchor), tabStrip.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             tabStripHeight,
+            scanNotice.centerYAnchor.constraint(equalTo: tabStrip.centerYAnchor),
+            scanNotice.trailingAnchor.constraint(equalTo: tabStrip.trailingAnchor, constant: -4),
             contentBox.topAnchor.constraint(equalTo: tabStrip.bottomAnchor, constant: -1),
             contentBox.leadingAnchor.constraint(equalTo: container.leadingAnchor), contentBox.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             contentBox.bottomAnchor.constraint(equalTo: container.bottomAnchor),
@@ -444,11 +492,24 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
     private func observe() {
         let nc = NotificationCenter.default
         observers.append(nc.addObserver(forName: .scanDidStart, object: nil, queue: .main) { [weak self] _ in
-            self?.refreshDriveList(); self?.updateHeader(); self?.updateStatusBar(); self?.updateTreemapLabel()
+            guard let self else { return }
+            FullDiskAccessPanel.dismiss()
+            _ = DiskAccess.takeTarget()
+            self.scanNotice.isHidden = true
+            if self.model.activeTab == .about { self.model.activeTab = .treeView }
+            self.refreshDriveList()
+            if !self.firstScan.isHidden { self.showFirstScan(.scanning) }
+            self.updateHeader()
+            self.updateStatusBar()
+            self.updateTreemapLabel()
         })
         observers.append(nc.addObserver(forName: .scanProgress, object: nil, queue: .main) { [weak self] _ in self?.updateProgress() })
         observers.append(nc.addObserver(forName: .scanDidFinish, object: nil, queue: .main) { [weak self] _ in
-            self?.updateHeader(); self?.updateStatusBar(); self?.updateTreemapLabel()
+            guard let self else { return }
+            self.presentScanResult()
+            self.updateHeader()
+            self.updateStatusBar()
+            self.updateTreemapLabel()
         })
         observers.append(nc.addObserver(forName: .selectionDidChange, object: nil, queue: .main) { [weak self] _ in self?.updateHeader(); self?.updateStatusBar() })
         observers.append(nc.addObserver(forName: .hoverDidChange, object: nil, queue: .main) { [weak self] _ in self?.updateStatusBar() })
@@ -458,9 +519,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
         observers.append(nc.addObserver(forName: .activeTabDidChange, object: nil, queue: .main) { [weak self] _ in self?.syncActiveTab() })
         observers.append(nc.addObserver(forName: .treeDidChange, object: nil, queue: .main) { [weak self] _ in self?.updateHeader(); self?.updateStatusBar() })
         observers.append(nc.addObserver(forName: .fileViewStatusDidChange, object: nil, queue: .main) { [weak self] _ in self?.updateStatusBar() })
-        let ws = NSWorkspace.shared.notificationCenter
-        observers.append(ws.addObserver(forName: NSWorkspace.didMountNotification, object: nil, queue: .main) { [weak self] _ in self?.refreshDriveList() })
-        observers.append(ws.addObserver(forName: NSWorkspace.didUnmountNotification, object: nil, queue: .main) { [weak self] _ in self?.refreshDriveList() })
+        observers.append(nc.addObserver(forName: .volumesDidChange, object: nil, queue: .main) { [weak self] note in
+            guard let self, note.object as? AppModel === self.model else { return }
+            self.refreshDriveList()
+            self.updateHeader()
+            if !self.firstScan.isHidden { self.showFirstScan(self.firstScan.step) }
+        })
     }
 
     /// Ctrl+wheel over the grids changes the font size (WizTree). The treemap keeps ctrl+wheel for zooming.
@@ -484,7 +548,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
     private var customFolderPath: String?
 
     private func refreshDriveList() {
-        model.refreshVolumes()
         let current = model.selectedScanPath
         if !model.volumes.contains(where: { $0.path == current }) && current != "<select-folder>" { customFolderPath = current }
         drivePopup.removeAllItems()
@@ -514,7 +577,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
     }
 
     @objc private func driveChanged(_ sender: Any?) {
-        guard let path = drivePopup.selectedItem?.representedObject as? String else { return }
+        guard let picker = sender as? NSPopUpButton,
+              let path = picker.selectedItem?.representedObject as? String else { return }
         if path == "<select-folder>" {
             // restore previous selection, then ask for a folder
             if let idx = drivePopup.itemArray.firstIndex(where: { ($0.representedObject as? String) == model.selectedScanPath }) {
@@ -524,6 +588,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
             return
         }
         model.selectedScanPath = path
+        if picker === firstScan.diskPicker {
+            refreshDriveList()
+            showFirstScan(DiskAccess.shouldSuggestSetup(for: path) ? .offerAccess : .ready)
+        }
         updateHeader()
     }
 
@@ -545,6 +613,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
     private func updateHeader() {
         window?.title = model.windowTitle
         scanStatusLabel.stringValue = model.scanStatusText
+        scanStatusLabel.toolTip = model.scanStatusText
         progressBar.fraction = model.scanFraction
         scanButton.title = model.isScanning ? "Cancel" : "Scan"
         let v: VolumeInfo
@@ -572,6 +641,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
     private func updateProgress() {
         scanStatusLabel.stringValue = model.scanStatusText
         progressBar.fraction = model.scanFraction
+        if model.isImporting { showWorkspace() }
+        if !firstScan.isHidden { firstScan.updateProgress(model.scanStatusText) }
         if model.isScanning { updateStatusBar() }
     }
 
@@ -615,6 +686,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
         tabStrip.selectedIndex = model.activeTab.rawValue
         switchView.selectedIndex = model.activeTab.rawValue
         updateStatusBar()
+        if model.activeTab == .about {
+            showWorkspace()
+        } else if model.scanResult == nil && !model.isImporting {
+            showFirstScan(model.isScanning ? .scanning : firstScan.step)
+            return
+        }
         if model.activeTab == .treeView { window?.makeFirstResponder(treeViewController.outlineView) }
         if model.activeTab == .fileView { fileViewController.becomeActive() }
         if model.activeTab == .about { aboutView.becomeActive() }
@@ -697,7 +774,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
 
     /// Return pressed outside a text field: starts (or cancels) the scan like WizTree's default button.
     func handleReturnKey() -> Bool {
-        guard let w = window, w.isKeyWindow else { return false }
+        guard let w = window, w.isKeyWindow, w.attachedSheet == nil else { return false }
+        if !firstScan.isHidden { return false }
         if let fr = w.firstResponder as? NSView, fr.isDescendant(of: treeViewController.outlineView) || fr.isDescendant(of: fileViewController.tableView) || fr.isDescendant(of: fileTypesViewController.tableView) {
             return false   // Return in a grid is left to the grid (open / expand)
         }
@@ -718,6 +796,83 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
         }
         refreshDriveList()
         model.startScan(path: path)
+    }
+
+    // MARK: - First scan
+
+    func beginLaunch(folder: String?, restore: Bool) {
+        let pending = DiskAccess.takeTarget()
+        if let folder {
+            model.startScan(path: folder)
+        } else if let pending {
+            model.selectedScanPath = pending
+            model.freshScanTarget = pending
+            refreshDriveList()
+            showFirstScan(DiskAccess.hint() == .restricted ? .settings : .ready)
+        } else if !restore || !model.restoreLastScan() {
+            showFirstScan(DiskAccess.shouldSuggestSetup(for: model.selectedScanPath) ? .offerAccess : .ready)
+        }
+    }
+
+    private func showFirstScan(_ step: FirstScanView.Step) {
+        workspace.isHidden = true
+        firstScan.isHidden = false
+        firstScan.display(step, path: model.selectedScanPath, volumes: model.volumes)
+        firstScan.updateProgress(model.scanStatusText)
+    }
+
+    private func showWorkspace() {
+        firstScan.isHidden = true
+        workspace.isHidden = false
+    }
+
+    private func presentScanResult() {
+        if let result = model.scanResult {
+            showWorkspace()
+            refreshDriveList()
+            scanNotice.isHidden = !result.cancelled && result.errorCount == 0
+            reviewAccess.isHidden = result.cancelled
+            if result.cancelled {
+                noticeText.stringValue = "Scan cancelled. Results are incomplete."
+            } else if result.errorCount > 0 {
+                let noun = result.errorCount == 1 ? "folder" : "folders"
+                noticeText.stringValue = "\(Format.count(result.errorCount)) unreadable \(noun). Totals may be low."
+            }
+            if model.activeTab == .treeView { window?.makeFirstResponder(treeViewController.outlineView) }
+        } else if case .cannotOpen(_, let code) = model.scanFailure {
+            showFirstScan(.failed(code))
+        } else {
+            showFirstScan(.ready)
+        }
+    }
+
+    @objc private func rescanDisplayedResult() {
+        guard let result = model.scanResult else { return }
+        model.startScan(path: result.rootPath, forceFull: result.cancelled)
+    }
+
+    @objc func mtDiskAccess(_ sender: Any?) {
+        let path = (sender as? NSButton === reviewAccess ? model.scanResult?.rootPath : nil) ?? model.selectedScanPath
+        if NSWorkspace.shared.open(DiskAccess.settingsURL) {
+            DiskAccess.rememberTarget(path)
+            model.freshScanTarget = path
+            if !firstScan.isHidden { showFirstScan(.settings) }
+            FullDiskAccessPanel.show()
+        } else if !firstScan.isHidden {
+            showFirstScan(.settingsUnavailable)
+        } else if let window {
+            let alert = NSAlert()
+            alert.messageText = "Open Full Disk Access manually"
+            alert.informativeText = "Go to \(DiskAccess.settingsPath). Turn on MacTree or click + and select MacTree.app. Then scan again."
+            alert.beginSheetModal(for: window)
+        }
+    }
+
+    func returnedToApp() {
+        FullDiskAccessPanel.dismiss()
+        if !firstScan.isHidden, firstScan.step == .settings, DiskAccess.hint() == .readable {
+            showFirstScan(.ready)
+        }
     }
 
     // MARK: - Actions (MacTreeActions)
@@ -931,8 +1086,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
         case #selector(mtScan(_:)):
             menuItem.title = model.isScanning ? "Cancel Scan" : "Scan"
             return true
-        case #selector(mtRescan(_:)):
-            return !model.isScanning
+        case #selector(mtRescan(_:)), #selector(mtFullRescan(_:)), #selector(mtDiskAccess(_:)):
+            return !model.isScanning && !model.isImporting
         case #selector(mtSelectFolder(_:)), #selector(mtImportCSV(_:)):
             return !model.isScanning
         case #selector(mtExportCSV(_:)), #selector(mtExportFileTypesCSV(_:)):
@@ -959,7 +1114,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
     // MARK: - NSWindowDelegate
 
     func windowDidBecomeKey(_ notification: Notification) {
-        if model.activeTab == .treeView, window?.firstResponder === window {
+        if firstScan.isHidden, model.activeTab == .treeView, window?.firstResponder === window {
             window?.makeFirstResponder(treeViewController.outlineView)
         }
     }
