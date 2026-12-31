@@ -552,7 +552,7 @@ final class FileViewController: NSViewController, NSTableViewDataSource, NSTable
 
         // --- grid
         let columns: [(String, String, CGFloat, NSTextAlignment)] = [
-            ("name", "File Name", 204, .left), ("path", "Path", 320, .left), ("percent", "% of Drive", 84, .right),
+            ("name", "File Name", 204, .left), ("path", "Path", 320, .left), ("percent", "% of Drive", 72, .right),
             ("size", "Size", 82, .right), ("allocated", "Allocated", 86, .right), ("modified", "Modified", 152, .left),
             ("attributes", "Attributes", 70, .left), ("dupcount", "Dup Count", 78, .right), ("dupsize", "Dup Size", 88, .right),
         ]
