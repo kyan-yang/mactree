@@ -109,9 +109,22 @@ final class DiskAccessHint {
         target = window
         let mask = panel(at: screen.frame)
         mask.ignoresMouseEvents = true
-        let shade = Shade(frame: NSRect(origin: .zero, size: screen.frame.size))
-        shade.opening = window.frame.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY)
-        mask.contentView = shade
+        let effect = NSVisualEffectView(frame: NSRect(origin: .zero, size: screen.frame.size))
+        effect.blendingMode = .behindWindow
+        effect.material = .fullScreenUI
+        effect.appearance = NSAppearance(named: .darkAqua)
+        effect.state = .active
+        let opening = window.frame.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY)
+        effect.maskImage = NSImage(size: screen.frame.size, flipped: false) { bounds in
+            let path = NSBezierPath(rect: bounds)
+            let radius: CGFloat = ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26 ? 22 : 10
+            path.append(NSBezierPath(roundedRect: opening.insetBy(dx: -1, dy: -1), xRadius: radius, yRadius: radius))
+            path.windingRule = .evenOdd
+            NSColor.black.setFill()
+            path.fill()
+            return true
+        }
+        mask.contentView = effect
         dimmer = mask
 
         let handle = panel(at: placement.frame)
@@ -144,19 +157,6 @@ final class DiskAccessHint {
         window.animationBehavior = .none
         window.setFrame(frame, display: false)
         return window
-    }
-}
-
-private final class Shade: NSView {
-    var opening = CGRect.zero
-
-    override func draw(_ dirtyRect: NSRect) {
-        let path = NSBezierPath(rect: bounds)
-        let radius: CGFloat = ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26 ? 22 : 10
-        path.append(NSBezierPath(roundedRect: opening.insetBy(dx: -1, dy: -1), xRadius: radius, yRadius: radius))
-        path.windingRule = .evenOdd
-        NSColor.black.withAlphaComponent(0.55).setFill()
-        path.fill()
     }
 }
 
