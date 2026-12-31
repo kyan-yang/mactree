@@ -24,6 +24,15 @@ final class PermissionCard: NSView {
         base.layer?.masksToBounds = true
         addSubview(base)
 
+        // A light Settings pane can wash out white text on the HUD material.
+        let tint = NSView(frame: base.frame)
+        tint.wantsLayer = true
+        tint.layer?.cornerRadius = base.layer?.cornerRadius ?? 22
+        tint.layer?.cornerCurve = .continuous
+        tint.layer?.backgroundColor = NSColor(white: 0.105, alpha: 0.51).cgColor
+        tint.setAccessibilityElement(false)
+        addSubview(tint)
+
         let title = NSTextField(labelWithString: "Drag this into the list above")
         title.font = .systemFont(ofSize: 14, weight: .semibold)
         title.textColor = .white
@@ -49,13 +58,17 @@ final class PermissionCard: NSView {
         row.onDrop = { [weak self] in self?.onDismiss?() }
         addSubview(row)
         if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            steps = [151, 163].map { x in
+            let indicators = NSView(frame: NSRect(x: 151, y: 9, width: 18, height: 6))
+            indicators.wantsLayer = true
+            indicators.setAccessibilityElement(false)
+            addSubview(indicators)
+            steps = [0, 12].map { x in
                 let dot = CALayer()
-                dot.frame = CGRect(x: x, y: 9, width: 6, height: 6)
+                dot.frame = CGRect(x: x, y: 0, width: 6, height: 6)
                 dot.cornerRadius = 3
                 dot.backgroundColor = NSColor.white.cgColor
-                dot.opacity = x == 151 ? 0.83 : 0.35
-                layer?.addSublayer(dot)
+                dot.opacity = x == 0 ? 0.83 : 0.35
+                indicators.layer?.addSublayer(dot)
                 return dot
             }
         }
