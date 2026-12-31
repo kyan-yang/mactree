@@ -21,15 +21,22 @@ struct FirstLaunchTests {
     }
 
     @Test func protectedFileMustOpenBeforeMacTreeCanRun() {
-        #expect(DiskAccess.check { _ in 0 } == .granted)
-        #expect(DiskAccess.check { _ in EPERM } == .required)
-        #expect(DiskAccess.check { _ in EACCES } == .unverified)
-        #expect(DiskAccess.check { _ in ENOENT } == .unverified)
-        #expect(DiskAccess.check { _ in EIO } == .unverified)
-        #expect(DiskAccess.check { $0.hasPrefix("/Library/") ? EPERM : 0 } == .required)
-        #expect(DiskAccess.check { $0.hasPrefix("/Library/") ? 0 : EPERM } == .required)
-        #expect(DiskAccess.check { $0.hasPrefix("/Library/") ? EACCES : 0 } == .granted)
-        #expect(DiskAccess.check { $0.hasPrefix("/Library/") ? 0 : EIO } == .unverified)
+        #expect(DiskAccess.check(macOSMajor: 26) { _ in 0 } == .granted)
+        #expect(DiskAccess.check(macOSMajor: 26) { _ in EPERM } == .required)
+        #expect(DiskAccess.check(macOSMajor: 26) { _ in EACCES } == .unverified)
+        #expect(DiskAccess.check(macOSMajor: 26) { _ in ENOENT } == .unverified)
+        #expect(DiskAccess.check(macOSMajor: 26) { _ in EIO } == .unverified)
+        #expect(DiskAccess.check(macOSMajor: 26) { $0.hasPrefix("/Library/") ? EPERM : 0 } == .required)
+        #expect(DiskAccess.check(macOSMajor: 26) { $0.hasPrefix("/Library/") ? 0 : EPERM } == .required)
+        #expect(DiskAccess.check(macOSMajor: 26) { $0.hasPrefix("/Library/") ? EACCES : 0 } == .granted)
+        #expect(DiskAccess.check(macOSMajor: 26) { $0.hasPrefix("/Library/") ? 0 : EIO } == .unverified)
+    }
+
+    @Test func macOS27DoesNotTreatTheUnavailableUserDatabaseAsADenial() {
+        let system = "/Library/Application Support/com.apple.TCC/TCC.db"
+        #expect(DiskAccess.check(macOSMajor: 27) { $0 == system ? 0 : EPERM } == .granted)
+        #expect(DiskAccess.check(macOSMajor: 27) { $0 == system ? EPERM : 0 } == .required)
+        #expect(DiskAccess.check(macOSMajor: 27) { $0 == system ? ENOENT : 0 } == .unverified)
     }
 
     @Test func losingAccessStopsNewScansImportsAndRestores() {
@@ -44,9 +51,29 @@ struct FirstLaunchTests {
         #expect(!model.isScanning)
         #expect(model.selectedScanPath == initialPath)
         #expect(!model.restoreLastScan())
-        #expect(!model.beginImport(name: "fixture.csv"))
+        #expect(model.beginImport(name: "fixture.csv") == nil)
         #expect(!model.isImporting)
         #expect(checks == 3)
+    }
+
+    @Test func losingAccessCancelsAnImportBeforeAnotherCanStart() throws {
+        _ = NSApplication.shared
+        let model = AppModel.shared
+        let previousCheck = model.requireDiskAccess
+        defer { model.requireDiskAccess = previousCheck }
+        model.requireDiskAccess = { true }
+        let first = try #require(model.beginImport(name: "old.csv"))
+        #expect(!first.isCancelled)
+        model.suspendForDiskAccess()
+        #expect(first.isCancelled)
+        #expect(!model.isImporting)
+        #expect(model.beginImport(name: "new.csv") == nil)
+        let missing = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let result = CSVImporter.parse(url: missing, token: first, progress: { _, _ in })
+        guard case .failure(let error) = result, error is CancellationError else {
+            Issue.record("The cancelled import tried to open its file.")
+            return
+        }
     }
 
     @Test func setupNeverEnablesScanShortcuts() {

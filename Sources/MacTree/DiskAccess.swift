@@ -9,11 +9,11 @@ enum DiskAccess {
         !ProcessInfo.processInfo.isOperatingSystemAtLeast(.init(majorVersion: 27, minorVersion: 3, patchVersion: 0))
     }
 
-    // macOS has no general Full Disk Access status API. Open protected files
-    // without reading them. A privacy denial on either one overrides success.
+    // macOS has no general Full Disk Access status API. Test effective access
+    // without reading any file contents.
     static func current() -> Self {
         if ProcessInfo.processInfo.environment["MACTREE_DEBUG_NO_FDA"] == "1" { return .required }
-        return check { path in
+        return check(macOSMajor: ProcessInfo.processInfo.operatingSystemVersion.majorVersion) { path in
             let fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
             guard fd >= 0 else { return errno }
             close(fd)
@@ -21,10 +21,12 @@ enum DiskAccess {
         }
     }
 
-    static func check(openError: (String) -> Int32) -> Self {
-        let relative = "/Library/Application Support/com.apple.TCC/TCC.db"
+    static func check(macOSMajor: Int, openError: (String) -> Int32) -> Self {
+        let system = "/Library/Application Support/com.apple.TCC/TCC.db"
+        // macOS 27 removed direct access to the per-user database (Apple 90775556).
+        let paths = macOSMajor >= 27 ? [system] : [system, NSHomeDirectory() + system]
         var result = Self.unverified
-        for path in [relative, NSHomeDirectory() + relative] {
+        for path in paths {
             switch openError(path) {
             case 0: result = .granted
             case EPERM: return .required

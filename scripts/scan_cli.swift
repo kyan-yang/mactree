@@ -25,8 +25,7 @@ final class AppModel {
     var imported: ScanResult?
     var importedStatus = ""
     func setStatusText(_ text: String, fraction: Double? = nil) { /* progress; quiet in the harness */ }
-    var isImporting = true
-    func beginImport(name: String) -> Bool { true }
+    func beginImport(name: String) -> CancelFlag? { CancelFlag() }
     static func releaseInBackground(_ result: ScanResult) { FSNode.releaseTree(result.root) }
     func failImport(message: String) { importedStatus = message }
     func beginExport(root: FSNode) {}

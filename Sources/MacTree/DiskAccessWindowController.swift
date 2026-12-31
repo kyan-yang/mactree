@@ -57,11 +57,11 @@ final class DiskAccessWindowController: NSWindowController {
         if access == .unverified {
             message.stringValue = "MacTree couldn’t verify access. Check that it’s on in System Settings, then reopen MacTree."
         } else if !DiskAccess.supportsDrag {
-            message.stringValue = "In Full Disk Access, click + and choose MacTree. Allow access to the entire disk."
+            message.stringValue = "Choose MacTree and allow Full Disk Access. Access to individual folders won’t unlock MacTree."
         } else if openedSettings {
             message.stringValue = "Turn on MacTree in Full Disk Access. Use + if it’s missing. If it’s on, quit and reopen MacTree."
         } else {
-            message.stringValue = "This lets MacTree measure protected folders like Mail and Messages."
+            message.stringValue = "Turn on MacTree to measure protected folders.\nIf MacTree isn’t listed, click + to add it."
         }
     }
 

@@ -265,7 +265,7 @@ final class AppModel {
         progressTimer = nil
         changeTracker?.stop()
         changeTracker = nil
-        isImporting = false
+        csvImport = nil
         discardCurrentTree()
         scanFraction = 0
         scanFailure = nil
@@ -328,14 +328,7 @@ final class AppModel {
         return header
     }
 
-    /// Cancellation token of a cache load in progress.
-    final class CacheLoadToken {
-        private let lock = UnfairLock()
-        private var _cancelled = false
-        var isCancelled: Bool { lock.withLock { _cancelled } }
-        func cancel() { lock.withLock { _cancelled = true } }
-    }
-    private(set) var cacheLoader: CacheLoadToken?
+    private(set) var cacheLoader: CancelFlag?
     private var cacheWriter: ScanCache.WriteJob?
 
     /// Stops a cache write in progress (call before mutating the tree).
@@ -364,7 +357,7 @@ final class AppModel {
     private func startCachedScan(path: String, header: ScanCache.Header, restoreOnly: Bool = false) {
         cancelScan()
         cancelCacheWrite()
-        isImporting = false
+        csvImport = nil
         selectedScanPath = path
         discardCurrentTree()
         changeTracker?.stop()
@@ -372,7 +365,7 @@ final class AppModel {
         let tracker = ChangeTracker(rootPath: path, extraPaths: path == "/" ? AppModel.containerVolumeMountPoints() : [],
                                     sinceWhen: header.eventId)
         changeTracker = tracker
-        let token = CacheLoadToken()
+        let token = CancelFlag()
         cacheLoader = token
         scanFraction = 0
         scanStatusText = restoreOnly ? "Restoring last scan…" : "Loading previous scan…"
@@ -395,21 +388,24 @@ final class AppModel {
         thread.start()
     }
 
-    private func cacheDidLoad(_ r: Result<(ScanResult, ScanCache.Header), Error>, token: CacheLoadToken, tracker: ChangeTracker,
+    private func cacheDidLoad(_ r: Result<(ScanResult, ScanCache.Header), Error>, token: CancelFlag, tracker: ChangeTracker,
                               path: String, loadTime: TimeInterval, restoreOnly: Bool) {
         guard cacheLoader === token else {
             if case .success(let (res, _)) = r { AppModel.releaseInBackground(res) }
             return
         }
         cacheLoader = nil
+        if token.isCancelled {
+            if case .success(let (res, _)) = r { AppModel.releaseInBackground(res) }
+            changeTracker?.stop()
+            changeTracker = nil
+            scanStatusText = "Scan cancelled"
+            scanFraction = 0
+            NotificationCenter.default.post(name: .scanDidFinish, object: self)
+            return
+        }
         switch r {
         case .failure(let e):
-            if token.isCancelled {
-                scanStatusText = "Scan cancelled"
-                scanFraction = 0
-                NotificationCenter.default.post(name: .scanDidFinish, object: self)
-                return
-            }
             if ProcessInfo.processInfo.environment["MACTREE_DEBUG_SCAN"] == "1" {
                 FileHandle.standardError.write("cache load failed: \(e.localizedDescription)\n".data(using: .utf8)!)
             }
@@ -469,7 +465,7 @@ final class AppModel {
     private func startFullScan(path: String) {
         cancelScan()
         cancelCacheWrite()
-        isImporting = false
+        csvImport = nil
         selectedScanPath = path
         lastProgress = ScanProgress()
         let scanner = DiskScanner(rootPath: path)
@@ -533,7 +529,7 @@ final class AppModel {
     private func startIncrementalScan(previous: ScanResult, tracker: ChangeTracker, changes: (dirty: [String], recursive: [String], eventId: UInt64),
                                       cacheLoadTime: TimeInterval? = nil) {
         cancelCacheWrite()
-        isImporting = false
+        csvImport = nil
         selectedScanPath = previous.rootPath
         let scanner = DiskScanner(rootPath: previous.rootPath, extensions: previous.extensions)
         self.scanner = scanner
@@ -623,8 +619,10 @@ final class AppModel {
 
     // MARK: - Import (CSV) / external trees
 
-    /// True while a CSV import is being parsed in the background.
-    private(set) var isImporting = false
+    private var csvImport: CancelFlag? {
+        didSet { oldValue?.cancel() }
+    }
+    var isImporting: Bool { csvImport != nil }
 
     private var exportingRoots: [ObjectIdentifier: Int] = [:]
     private var deferredReleases: [ObjectIdentifier: ScanResult] = [:]
@@ -648,18 +646,19 @@ final class AppModel {
 
     /// Puts the model into the "loading" state for a CSV import while keeping the current scan intact
     /// until the new CSV parses cleanly.
-    func beginImport(name: String) -> Bool {
-        guard requireDiskAccess(), !isScanning, !isImporting else { return false }
-        isImporting = true
+    func beginImport(name: String) -> CancelFlag? {
+        guard requireDiskAccess(), !isScanning, !isImporting else { return nil }
+        let token = CancelFlag()
+        csvImport = token
         scanFailure = nil
         scanFraction = 0
         scanStatusText = "Importing \(name)…"
         NotificationCenter.default.post(name: .scanProgress, object: self)
-        return true
+        return token
     }
 
     func failImport(message: String) {
-        isImporting = false
+        csvImport = nil
         scanStatusText = message
         scanFraction = 0
         NotificationCenter.default.post(name: .scanProgress, object: self)
@@ -678,7 +677,7 @@ final class AppModel {
             AppModel.releaseInBackground(result)
             return
         }
-        isImporting = false
+        csvImport = nil
         changeTracker?.stop(); changeTracker = nil
         installResult(result)
         selectedScanPath = result.rootPath

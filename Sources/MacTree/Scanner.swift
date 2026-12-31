@@ -65,6 +65,13 @@ enum ScanError: Error, LocalizedError {
     }
 }
 
+final class CancelFlag {
+    private let lock = UnfairLock()
+    private var cancelled = false
+    var isCancelled: Bool { lock.withLock { cancelled } }
+    func cancel() { lock.withLock { cancelled = true } }
+}
+
 /// A tiny wrapper around `os_unfair_lock` with a stable address (the lock must never be copied).
 final class UnfairLock {
     private let p: UnsafeMutablePointer<os_unfair_lock>

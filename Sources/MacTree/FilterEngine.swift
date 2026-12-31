@@ -18,17 +18,6 @@ struct UnsafeSendable<T>: @unchecked Sendable {
     init(_ value: T) { self.value = value }
 }
 
-/// Thread-safe cancellation flag (checked every few thousand nodes by background passes).
-final class CancelFlag {
-    private var lock = os_unfair_lock()
-    private var value = false
-    var isCancelled: Bool {
-        os_unfair_lock_lock(&lock); defer { os_unfair_lock_unlock(&lock) }
-        return value
-    }
-    func cancel() { os_unfair_lock_lock(&lock); value = true; os_unfair_lock_unlock(&lock) }
-}
-
 /// Growable byte buffer used to keep the full path of the node being visited (no String allocations).
 struct PathBuffer {
     private var ptr: UnsafeMutablePointer<UInt8>

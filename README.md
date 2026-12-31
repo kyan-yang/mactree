@@ -19,7 +19,7 @@ cd mactree && ./build.sh --install
 
 To update later, run `git pull && ./build.sh --install` (or check **MacTree ▸ Check for Updates…**). An ad-hoc signed Apple Silicon zip is also on [Releases](https://github.com/kyan-yang/mactree/releases) if you prefer not to build (`xattr -cr /Applications/MacTree.app`).
 
-MacTree requires **Full Disk Access**. Open MacTree from Applications, click **Open System Settings…** and turn on MacTree. If it’s missing from the list, click **+** to add it. Choose **Quit & Reopen** if macOS asks.
+MacTree requires **Full Disk Access** to measure protected folders. Open MacTree from Applications and click **Open System Settings…**. Turn on MacTree, or click **+** to add it if it’s missing. On macOS 27.3 and later, access to individual folders won’t unlock MacTree. Choose **Quit & Reopen** if macOS asks.
 
 ## How it works
 

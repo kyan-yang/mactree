@@ -42,6 +42,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return false
             }
             let previous = mainWindowController
+            if let window = previous?.window, let sheet = window.attachedSheet {
+                window.endSheet(sheet, returnCode: .cancel)
+            }
             previous?.window?.orderOut(nil)
             MenuBuilder.installSetupMenu()
             present(DiskAccessWindowController(access: access))
