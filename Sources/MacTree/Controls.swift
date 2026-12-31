@@ -443,7 +443,7 @@ final class GridTextCell: NSTableCellView {
         let id = NSUserInterfaceItemIdentifier("unreadable." + key)
         let cell = table.makeView(withIdentifier: id, owner: nil) as? GridTextCell ?? GridTextCell(frame: .zero)
         cell.identifier = id
-        cell.label.font = Theme.font
+        cell.label.font = key == "percent" ? Theme.smallFont : Theme.font
         cell.label.alignment = key == "percent" ? .center : .right
         cell.label.stringValue = key == "percent" ? "Unreadable" : "—"
         cell.toolTip = "MacTree couldn’t read this folder. Its size and item counts are unknown."

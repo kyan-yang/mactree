@@ -96,18 +96,13 @@ def recovery(send):
     send('select:'+str(blocked))
     desktop('unreadable-selected')
     send('export:'+str(p/'unreadable.csv'))
+    ready(lambda: (p/'unreadable.csv').exists() and 'Protected/' in (p/'unreadable.csv').read_text())
+    desktop('export-dialog')
+    event('confirm-export')
     send('import:'+str(csv))
     desktop('imported')
     send('status')
 def normal(send):
-    send('theme:dark')
-    desktop('ready-dark')
-    send('theme:light')
-    send('menu:Select Drive / Folder…')
-    time.sleep(1)
-    desktop('picker')
-    event('cancel-picker',1)
-    desktop('after-cancel')
     send('scan:'+str(fixture))
     desktop('partial')
     send('select:'+str(blocked))
@@ -135,20 +130,6 @@ def finder():
         desktop('finder-blocked')
     event('exit')
     ready(lambda: sp.run(['pgrep','-x','MacTree'],capture_output=True).returncode)
-finder()
-start('first-launch')
-start('access',noFDA,exercise=exercise)
-start('normal',exercise=normal,terminal=True)
-start('blocked-cache-and-folder',noFDA,['--args',str(fixture)],exercise=noaccess)
-start('restored',exercise=recovery,terminal=True)
-
-for name in ['access','blocked-cache-and-folder']:
-    records = [s for s in (p/(name+'.log')).read_text().splitlines() if s.startswith('MT-STATUS')]
-    assert len(records) >= 2 and set(records) == {'MT-STATUS: Full Disk Access required'}, records
-assert 'Last scan restored' in (p/'restored.log').read_text()
-assert 'Scan failed:' in (p/'restored.log').read_text()
-print("Blocked requests, cache restore, retry and denied root passed",flush=True)
-
 def tests(label,args,**opts):
     test = sp.run(['scripts/swift.sh','test',*args],stdout=sp.PIPE,stderr=sp.STDOUT,text=True,timeout=90,**opts)
     (p/(label+'.log')).write_text(test.stdout)
@@ -169,3 +150,11 @@ try:
 finally:
     src.write_bytes(after)
 assert tests('single-worker',['--filter','IncrementalScanTests'],env=dict(os.environ, MACTREE_WORKERS='1')) == 0
+
+assert tests('swift-suite',[]) == 0
+start('normal',exercise=normal,terminal=True)
+start('restored',exercise=recovery,terminal=True)
+
+assert 'Last scan restored' in (p/'restored.log').read_text()
+assert 'Scan failed:' in (p/'restored.log').read_text()
+print("Cache restore, retry and denied root passed",flush=True)

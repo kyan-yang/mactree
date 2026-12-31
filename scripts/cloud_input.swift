@@ -68,6 +68,17 @@ if action == "finder-open" && front == "com.apple.finder" && CGPreflightPostEven
     click(CGPoint(x:picker.maxX-135, y:picker.maxY-32))
 } else if action == "close-gate" && front == macTree && CGPreflightPostEventAccess(), let gate {
     click(CGPoint(x:gate.minX+16,y:gate.minY+16))
+} else if action == "confirm-export" && front == macTree && CGPreflightPostEventAccess() {
+    let alert = windows.contains { info in
+        guard let pid = info[kCGWindowOwnerPID as String] as? pid_t,
+              apps.contains(where: { $0.processIdentifier == pid && $0.bundleIdentifier == macTree }),
+              let layer = info[kCGWindowLayer as String] as? Int, layer > 0,
+              let rect = info[kCGWindowBounds as String] as? [String:Any],
+              let frame = CGRect(dictionaryRepresentation: rect as CFDictionary) else {return false}
+        return (245...390).contains(Int(frame.width)) && (190...330).contains(Int(frame.height))
+    }
+    guard alert else {exit(1)}
+    key(36)
 } else if action == "app" {
     apps.first(where: { $0.bundleIdentifier == macTree })?.activate(options:[.activateIgnoringOtherApps])
 } else if action == "exit" && front == macTree {

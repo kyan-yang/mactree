@@ -105,6 +105,10 @@ struct FirstLaunchTests {
             let column = try #require(controller.outlineView.tableColumns.first { $0.identifier.rawValue == id })
             let cell = try #require(controller.outlineView(controller.outlineView, viewFor: column, item: folder) as? GridTextCell)
             #expect(cell.label.stringValue == (id == "percent" ? "Unreadable" : "—"))
+            let width = column.width - controller.outlineView.intercellSpacing.width
+            cell.frame = NSRect(x: 0, y: 0, width: width, height: controller.outlineView.rowHeight)
+            cell.layoutSubtreeIfNeeded()
+            #expect(cell.label.intrinsicContentSize.width <= cell.label.bounds.width)
         }
     }
 

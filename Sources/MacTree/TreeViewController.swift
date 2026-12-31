@@ -36,7 +36,7 @@ final class TreeViewController: NSViewController, NSOutlineViewDataSource, NSOut
 
     override func loadView() {
         let columns: [(ColumnID, String, CGFloat, NSTextAlignment)] = [
-            (.name, "Folder", 224, .left), (.percent, "% of Parent", 76, .right), (.size, "Size", 78, .right),
+            (.name, "Folder", 224, .left), (.percent, "% of Parent", 84, .right), (.size, "Size", 78, .right),
             (.allocated, "Allocated", 82, .right), (.items, "Items", 76, .right), (.files, "Files", 76, .right),
             (.folders, "Folders", 68, .right), (.modified, "Modified", 152, .left), (.attributes, "Attributes", 68, .left),
         ]
