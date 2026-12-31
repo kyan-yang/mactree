@@ -25,35 +25,41 @@ struct DiskAccessHintTests {
         #expect(anchor.update(SettingsWindow(id: 11, frame: settings), elapsed: .seconds(1)) == .dismiss)
     }
 
-    @Test func compactGuideFitsBesideSettingsOnSmallDisplay() throws {
-        let placement = try #require(HintPlacement(beside: settings, visibleFrames: [screen]))
-        #expect(screen.contains(placement.frame))
-        #expect(placement.frame.minX > settings.maxX)
-        #expect(placement.arrow == .left)
-        #expect(placement.compact)
+    @Test func guideHangsBelowTheRightPaneOnATallDisplay() throws {
+        let display = CGRect(x: 0, y: 50, width: 1512, height: 900)
+        let window = CGRect(x: 280, y: 250, width: 723, height: 610)
+        let guide = try #require(HintPlacement(settings: window, visible: display))
+        #expect(display.contains(guide.frame))
+        #expect(!window.intersects(guide.frame))
+        #expect(abs(guide.frame.midX - guide.list.midX) <= 0.5)
+        #expect(window.contains(guide.list))
+        #expect(guide.list.minX > window.minX + 226)
+        #expect(guide.frame.maxY == window.minY - 16)
     }
 
-    @Test func guidePointsRightWhenSettingsTouchesRightEdge() throws {
-        let atRight = settings.offsetBy(dx: 112, dy: 0)
-        let placement = try #require(HintPlacement(beside: atRight, visibleFrames: [screen]))
-        #expect(screen.contains(placement.frame))
-        #expect(placement.frame.maxX < atRight.minX)
-        #expect(placement.arrow == .right)
-        #expect(!placement.compact)
+    @Test func onAShortDisplayTheCardClearsTheDropAreaAndTheSwitches() throws {
+        let screen = CGRect(x: 0, y: 72, width: 1280, height: 700)
+        let settings = CGRect(x: 150, y: 0, width: 723, height: 610)
+        let p = try #require(HintPlacement(settings: settings, visible: screen))
+        #expect(screen.contains(p.frame))
+        #expect(p.frame.maxY < p.list.minY)
+        #expect(p.frame.maxX < settings.maxX - 65)
+        #expect(p.frame.minX > settings.minX + 266)
+        #expect(p.list.contains(CGPoint(x: 610, y: 425)))
     }
 
-    @Test func guideUsesDisplayWithMostOfSettingsAndAvoidsItsDock() throws {
-        let left = CGRect(x: -1440, y: -120, width: 1440, height: 850)
-        let acrossDisplays = CGRect(x: -680, y: -420, width: 800, height: 620)
-        let placement = try #require(HintPlacement(beside: acrossDisplays, visibleFrames: [screen, left]))
-        #expect(left.contains(placement.frame))
-        #expect(placement.frame.maxX < acrossDisplays.minX)
+    @Test func guideStaysOnTheDisplayWithSettings() throws {
+        let secondary = CGRect(x: -1440, y: -120, width: 1440, height: 850)
+        let settings = CGRect(x: -1160, y: 15, width: 723, height: 610)
+        let p = try #require(HintPlacement(settings: settings, visible: secondary))
+        #expect(secondary.contains(p.frame))
+        #expect(secondary.contains(p.list))
+        #expect(HintPlacement(settings: settings, visible: screen) == nil)
     }
 
-    @Test func noGuideWhenSettingsFillsOrLeavesTheDisplay() {
-        #expect(HintPlacement(beside: screen, visibleFrames: [screen]) == nil)
-        #expect(HintPlacement(beside: settings.offsetBy(dx: 1024, dy: 0), visibleFrames: [screen]) == nil)
-        #expect(HintPlacement(beside: settings, visibleFrames: []) == nil)
+    @Test func leaveTheControlsAloneWhenThePaneIsClipped() {
+        #expect(HintPlacement(settings: settings.offsetBy(dx: 400, dy: 0), visible: screen) == nil)
+        #expect(HintPlacement(settings: CGRect(x: 0, y: 0, width: 723, height: 320), visible: screen) == nil)
     }
 
     @Test func onlyVisibleWindowsOfTheForegroundProcessQualify() throws {
