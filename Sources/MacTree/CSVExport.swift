@@ -134,12 +134,14 @@ enum CSVExporter {
         func writeRow(_ n: FSNode, pathBytes: UnsafeBufferPointer<UInt8>, isDir: Bool) {
             out.appendQuoted(pathBytes)
             out.append(UInt8(ascii: ","))
-            out.append(n.size); out.append(UInt8(ascii: ","))
-            out.append(n.allocated); out.append(UInt8(ascii: ","))
+            if !n.isUnreadable { out.append(n.size) }
+            out.append(UInt8(ascii: ","))
+            if !n.isUnreadable { out.append(n.allocated) }
+            out.append(UInt8(ascii: ","))
             if n.modified > 0 { dates.append(n.modified, to: &out) }
             out.append(UInt8(ascii: ","))
             out.append(Int64(n.flags.windowsAttributes(isDirectory: isDir))); out.append(UInt8(ascii: ","))
-            if isDir {
+            if isDir && !n.isUnreadable {
                 out.append(Int64(n.fileCount)); out.append(UInt8(ascii: ","))
                 out.append(Int64(n.folderCount))
             } else {
@@ -488,6 +490,7 @@ enum CSVImporter {
                     if fields.count > cols.allocated { r.allocated = int64(fields[cols.allocated]) }
                     if fields.count > cols.modified { r.modified = dates.parse(bytes, fields[cols.modified]) }
                     r.flags = attrs
+                    if r.isUnreadable { errors += 1 }
                     rows += 1
                     continue
                 }

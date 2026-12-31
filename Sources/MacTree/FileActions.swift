@@ -53,7 +53,8 @@ enum FileActions {
         var lines: [String] = []
         func walk(_ n: FSNode, level: Int) {
             let indent = String(repeating: "    ", count: level)
-            lines.append("\(indent)\(n.isRoot ? n.path : n.name)\t\(Format.size(n.size))\t\(Format.size(n.allocated))")
+            let sizes = n.isUnreadable ? "Unreadable\t—" : "\(Format.size(n.size))\t\(Format.size(n.allocated))"
+            lines.append("\(indent)\(n.isRoot ? n.path : n.name)\t\(sizes)")
             if level < depth { for c in n.children.prefix(200) { walk(c, level: level + 1) } }
         }
         walk(node, level: 0)
@@ -69,7 +70,10 @@ enum FileActions {
         let alert = NSAlert()
         alert.messageText = real.count == 1 ? "Move \"\(real[0].name)\" to the Trash?" : "Move \(real.count) items to the Trash?"
         let total = real.reduce(Int64(0)) { $0 + $1.allocated }
-        alert.informativeText = "This moves \(Format.size(total)) to the Trash (space is freed when you empty the Trash).\n" + real.prefix(5).map { $0.path }.joined(separator: "\n") + (real.count > 5 ? "\n…" : "")
+        let summary = real.contains(where: \.isUnreadable)
+            ? "The selection includes unreadable folders. The total size is unknown."
+            : "This moves \(Format.size(total)) to the Trash (space is freed when you empty the Trash)."
+        alert.informativeText = summary + "\n" + real.prefix(5).map { $0.path }.joined(separator: "\n") + (real.count > 5 ? "\n…" : "")
         alert.alertStyle = .warning
         alert.addButton(withTitle: "Move to Trash")
         alert.addButton(withTitle: "Cancel")
@@ -146,7 +150,7 @@ enum FileActions {
         if err != nil {
             let a = NSAlert()
             a.messageText = node.name
-            a.informativeText = """
+            a.informativeText = node.isUnreadable ? "\(node.path)\nUnreadable folder. Size and item counts are unknown." : """
             Path: \(node.path)
             Size: \(Format.size(node.size)) (\(Format.count(node.size)) bytes)
             Allocated: \(Format.size(node.allocated)) (\(Format.count(node.allocated)) bytes)

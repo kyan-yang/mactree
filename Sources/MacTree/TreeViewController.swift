@@ -324,6 +324,7 @@ final class TreeViewController: NSViewController, NSOutlineViewDataSource, NSOut
 
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let node = item as? FSNode, let col = tableColumn, let id = ColumnID(rawValue: col.identifier.rawValue) else { return nil }
+        if node.isUnreadable, let cell = GridTextCell.unreadable(in: outlineView, column: col) { return cell }
         switch id {
         case .name:
             let cell = (outlineView.makeView(withIdentifier: col.identifier, owner: nil) as? GridIconTextCell) ?? GridIconTextCell(frame: .zero)
@@ -337,7 +338,7 @@ final class TreeViewController: NSViewController, NSOutlineViewDataSource, NSOut
             cell.setText(TreeViewController.singleLine(model.displayName(for: node)), mark: node.isSynthetic ? [] : node.flags)
             resetLabelEditing(cell.label)
             return cell
-        case .percent where !node.flags.contains(.accessDenied):
+        case .percent:
             let cell = (outlineView.makeView(withIdentifier: col.identifier, owner: nil) as? PercentBarCell) ?? PercentBarCell(frame: .zero)
             cell.identifier = col.identifier
             let p = node.percentOfParent
@@ -345,11 +346,10 @@ final class TreeViewController: NSViewController, NSOutlineViewDataSource, NSOut
             cell.text = Format.percent(p)
             return cell
         default:
-            let reuseID = id == .percent ? NSUserInterfaceItemIdentifier("unreadable") : col.identifier
-            let cell = (outlineView.makeView(withIdentifier: reuseID, owner: nil) as? GridTextCell) ?? GridTextCell(frame: .zero)
-            cell.identifier = reuseID
+            let cell = (outlineView.makeView(withIdentifier: col.identifier, owner: nil) as? GridTextCell) ?? GridTextCell(frame: .zero)
+            cell.identifier = col.identifier
             cell.label.font = Theme.font
-            cell.label.alignment = id == .percent ? .center : col.headerCell.alignment
+            cell.label.alignment = col.headerCell.alignment
             cell.label.stringValue = text(for: node, column: id)
             return cell
         }
@@ -362,13 +362,6 @@ final class TreeViewController: NSViewController, NSOutlineViewDataSource, NSOut
     }
 
     private func text(for node: FSNode, column: ColumnID) -> String {
-        if node.flags.contains(.accessDenied) {
-            switch column {
-            case .percent: return "Unreadable"
-            case .size, .allocated, .items, .files, .folders: return "—"
-            default: break
-            }
-        }
         switch column {
         case .size: return Format.size(node.size)
         case .allocated:
