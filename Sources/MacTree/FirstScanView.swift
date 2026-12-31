@@ -2,14 +2,13 @@ import AppKit
 
 final class FirstScanView: NSView {
     enum Step: Equatable {
-        case ready, offerAccess, settings, settingsUnavailable
+        case ready
         case failed(Int32)
         case scanning
     }
 
     let diskPicker = NSPopUpButton(frame: .zero, pullsDown: false)
     let scan = NSButton(title: "Scan Disk", target: nil, action: nil)
-    let settings = NSButton(title: "Open System Settings…", target: nil, action: nil)
     let folder = NSButton(title: "Choose Folder…", target: nil, action: nil)
     let cancel = NSButton(title: "Cancel Scan", target: nil, action: nil)
 
@@ -20,7 +19,6 @@ final class FirstScanView: NSView {
     private let spinner = NSProgressIndicator()
     private let progress = NSTextField(labelWithString: "")
     private let footer = NSStackView()
-    private let actions = NSStackView()
     private let busy = NSStackView()
     private let separator = NSBox()
     private let group = NSStackView()
@@ -58,17 +56,11 @@ final class FirstScanView: NSView {
         destination.spacing = 12
         destination.alignment = .centerY
 
-        for button in [scan, settings, folder, cancel] {
+        for button in [scan, folder, cancel] {
             button.bezelStyle = .rounded
             button.controlSize = .large
             button.font = .systemFont(ofSize: 14, weight: .medium)
         }
-        actions.spacing = 10
-        actions.distribution = .fill
-        actions.setHuggingPriority(.required, for: .horizontal)
-        actions.addArrangedSubview(scan)
-        actions.addArrangedSubview(settings)
-
         separator.boxType = .separator
         let drop = NSTextField(labelWithString: "or drop a folder here")
         drop.font = .systemFont(ofSize: 13)
@@ -91,12 +83,12 @@ final class FirstScanView: NSView {
         group.spacing = 16
         group.translatesAutoresizingMaskIntoConstraints = false
         addSubview(group)
-        for view in [icon, title, destination, detail, actions, busy, cancel, separator, footer] {
+        for view in [icon, title, destination, detail, scan, busy, cancel, separator, footer] {
             group.addArrangedSubview(view)
         }
         group.setCustomSpacing(5, after: icon)
         group.setCustomSpacing(20, after: title)
-        group.setCustomSpacing(22, after: actions)
+        group.setCustomSpacing(22, after: scan)
         NSLayoutConstraint.activate([
             group.centerXAnchor.constraint(equalTo: centerXAnchor),
             group.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -4),
@@ -146,31 +138,17 @@ final class FirstScanView: NSView {
         cancel.isHidden = !isScanning
         footer.isHidden = isScanning
         separator.isHidden = isScanning
-        actions.isHidden = isScanning
+        scan.isHidden = isScanning
         if isScanning { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
-        settings.isHidden = false
-        settings.title = "Open System Settings…"
         switch step {
         case .ready:
             title.stringValue = "See what’s taking up space"
             detail.stringValue = "MacTree reads file names and sizes on this Mac. Scanning doesn’t change or delete your files."
-            settings.isHidden = true
-        case .offerAccess:
-            title.stringValue = "Scan your Mac"
-            detail.stringValue = "Full Disk Access lets MacTree measure protected folders like Mail and Messages. If you scan now, macOS may ask for access one folder at a time."
-            scan.title = "Scan Now"
-        case .settings, .settingsUnavailable:
-            title.stringValue = step == .settings ? "Turn on MacTree in Full Disk Access" : "Open Full Disk Access manually"
-            detail.stringValue = "\(DiskAccess.settingsPath)\nIf MacTree isn’t listed, click + and select MacTree.app. Choose Quit & Reopen if prompted, then start your scan."
-            settings.title = "Open Settings Again…"
-            scan.title = "Scan with Current Access"
         case .failed(let error):
             title.stringValue = "MacTree couldn’t start the scan"
-            settings.isHidden = true
             switch error {
             case EACCES, EPERM:
-                detail.stringValue = "MacTree can’t read this location. Check its permissions in Finder or turn on Full Disk Access for protected folders."
-                settings.isHidden = false
+                detail.stringValue = "MacTree can’t read this location. Check its permissions in Finder or choose another folder."
             case ENOENT, ENOTDIR:
                 detail.stringValue = "This location is unavailable. Reconnect the disk or choose another folder."
             default:
@@ -178,14 +156,18 @@ final class FirstScanView: NSView {
             }
             scan.title = "Try Again"
         case .scanning:
-            title.stringValue = "Scanning…"
+            title.stringValue = "MacTree"
             detail.stringValue = ""
         }
         detail.isHidden = detail.stringValue.isEmpty
-        scan.keyEquivalent = !isScanning && step != .offerAccess ? "\r" : ""
-        settings.keyEquivalent = step == .offerAccess ? "\r" : ""
+        scan.keyEquivalent = isScanning ? "" : "\r"
         cancel.keyEquivalent = isScanning ? "\u{1b}" : ""
         needsLayout = true
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        spinner.stopAnimation(nil)
     }
 
     func updateProgress(_ text: String) {

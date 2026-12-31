@@ -7,18 +7,34 @@ let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
 let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements], kCGNullWindowID) as! [[String:Any]]
 var guide: CGRect?
 var target: CGRect?
+var gate: CGRect?
+var picker: CGRect?
 for info in windows {
     guard let pid = info[kCGWindowOwnerPID as String] as? pid_t,
           let app = apps.first(where: { $0.processIdentifier == pid }),
           let rect = info[kCGWindowBounds as String] as? [String:Any],
           let frame = CGRect(dictionaryRepresentation: rect as CFDictionary) else {continue}
     print(app.bundleIdentifier!, frame,info[kCGWindowLayer as String] ?? "-",info[kCGWindowIsOnscreen as String] ?? "-")
-    if app.bundleIdentifier == macTree && [88,168].contains(Int(frame.width)) { guide = frame }
+    if app.bundleIdentifier == macTree && [88,132,168].contains(Int(frame.width)) { guide = frame }
+    if app.bundleIdentifier == macTree && (330...435).contains(Int(frame.width)) { gate = frame }
+    if app.bundleIdentifier == macTree && Int(frame.width) == 880 { picker = frame }
     if app.bundleIdentifier == settings && frame.width > 440, frame.height > 265 { target = frame }
 }
 print("foreground",front ?? "?", "input allowed", CGPreflightPostEventAccess(), "accessibility", AXIsProcessTrusted())
 let action = CommandLine.arguments[1]
-if action == "app" {
+func click(_ point:CGPoint) {
+    for type in [CGEventType.mouseMoved,.leftMouseDown,.leftMouseUp] {
+        CGEvent(mouseEventSource:nil,mouseType:type,mouseCursorPosition:point,mouseButton:.left)?.post(tap:.cghidEventTap)
+        usleep(52000)
+    }
+}
+if action == "open-settings" && front == macTree && CGPreflightPostEventAccess(), let gate {
+    click(CGPoint(x: gate.midX,y:gate.maxY-48))
+} else if action == "cancel-picker" && front == macTree && CGPreflightPostEventAccess(), let picker {
+    click(CGPoint(x:picker.maxX-135, y:picker.maxY-32))
+} else if action == "close-gate" && front == macTree && CGPreflightPostEventAccess(), let gate {
+    click(CGPoint(x:gate.minX+16,y:gate.minY+16))
+} else if action == "app" {
     apps.first(where: { $0.bundleIdentifier == macTree })?.activate(options:[.activateIgnoringOtherApps])
 } else if action == "exit" && front == macTree {
     apps.first(where: { $0.bundleIdentifier == macTree })?.terminate()
@@ -26,7 +42,7 @@ if action == "app" {
     apps.first(where: { $0.bundleIdentifier == settings })?.terminate()
 } else if (action == "drag" || action == "cancel") && front == settings && CGPreflightPostEventAccess(), let guide, let target {
     let compact = guide.width < 120
-    let start = CGPoint(x: guide.midX+(guide.midX > target.midX ? 1 : -1)*(compact ? 12 : 18),y:guide.minY+(compact ? 52 : 60))
+    let start = CGPoint(x: guide.midX+(guide.midX > target.midX ? 1 : -1)*(compact ? 12 : 18),y:guide.minY+(compact ? 45 : 50))
     let dest = action == "drag" ? CGPoint(x:target.midX+100,y:target.midY+8) : CGPoint(x:start.x,y:guide.maxY-20)
     func post(_ type:CGEventType,_ at:CGPoint) {
         CGEvent(mouseEventSource:nil,mouseType:type,mouseCursorPosition:at,mouseButton:.left)?.post(tap:.cghidEventTap)

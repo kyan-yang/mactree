@@ -29,7 +29,6 @@ struct ScanResult {
     /// Scanner bookkeeping (hard links, allowed volumes, skipped firmlink targets) reused by incremental rescans.
     /// nil for trees that did not come from the scanner (CSV import).
     let state: ScanState?
-    /// True when the scanner updated a previous tree in place.
     var isIncremental: Bool = false
     /// Number of directories that were re-read by an incremental rescan (0 for a full scan).
     var rescannedFolders: Int = 0
@@ -99,7 +98,7 @@ final class DiskScanner {
     let rootPath: String
     let extensions: ExtensionTable
 
-    private let stateLock = UnfairLock()          // guards _progress, _cancelled and readFailures
+    private let stateLock = UnfairLock()
     private var _progress = ScanProgress()
     private var readFailures: Set<String> = []
     private var _cancelled = false
@@ -258,8 +257,6 @@ final class DiskScanner {
 
     // MARK: - Incremental rescan
 
-    /// Re-reads changed and previously unreadable directories in place.
-    ///
     /// `dirty` are directories whose own entries changed (FSEvents directory-level events), `recursive` are
     /// sub-trees that must be re-read completely (FSEvents "must scan sub-directories"). Unchanged entries keep
     /// their nodes, new directories are scanned fully, vanished sub-trees are released. The previous result's
@@ -293,8 +290,7 @@ final class DiskScanner {
         arenaLock.withLock { arenas = previous.nameStorage }
         Volumes.refreshInBackground(paths: [rootPath])
 
-        // Changing access may produce no FSEvent. A rename or trash operation in the app can also
-        // invalidate the saved paths between scans, so fall back to the flags in the current tree.
+        // Changing access may produce no FSEvent.
         let root = previous.root
         func stillUnreadable(_ path: String) -> Bool {
             root.node(atPath: path)?.flags.contains(.accessDenied) == true
@@ -338,11 +334,9 @@ final class DiskScanner {
         removedTrees = []
         for r in removed { FSNode.releaseTree(r) }
 
-        // Retrying folders with no visible children before or after cannot change the totals.
         if tasks.contains(where: { $0.existing?.isEmpty == false || !$0.node.children.isEmpty }) {
             root.aggregate()
         }
-        // A removed subtree or a successful retry no longer contributes to the count.
         unreadable.formUnion(readFailures)
         unreadable = unreadable.filter(stillUnreadable)
         state.unreadablePaths = unreadable
@@ -387,8 +381,7 @@ final class DiskScanner {
         return paths
     }
 
-    /// Allow another link to claim the allocated bytes of a vanished file.
-    private func forgetVanished(_ node: FSNode) {
+    private func releaseHardLinkClaims(in node: FSNode) {
         node.forEachNode { n in
             if n.flags.contains(.hardLink) && n.allocated > 0 {
                 hardLinkLock.lock()
@@ -636,7 +629,7 @@ final class DiskScanner {
             guard !map.isEmpty else { return }
             var gone: [FSNode] = []
             for (_, n) in map {
-                forgetVanished(n)
+                releaseHardLinkClaims(in: n)
                 if n.kind == .directory { gone.append(n) }
             }
             if !gone.isEmpty { queueCond.lock(); removedTrees.append(contentsOf: gone); queueCond.unlock() }

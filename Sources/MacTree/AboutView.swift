@@ -152,9 +152,7 @@ final class AboutView: NSView {
         section("Some folders could not be read?")
         add("MacTree marks unreadable folders with ")
         add("!", font: bold)
-        add(" in the Attributes column. Their contents may be missing from the totals. For protected folders like Mail and Messages, choose ")
-        add("MacTree ▸ Full Disk Access…", font: bold)
-        add(". Turn on MacTree in System Settings. If it isn’t listed, click + and choose MacTree.app. If macOS asks, choose Quit & Reopen. Then scan again. Other permissions may still limit what MacTree can read.\n")
+        add(" in the Attributes column. Their contents may be missing from the totals. Full Disk Access doesn’t override every file permission. Check the folder’s permissions in Finder, then click Rescan.\n")
 
         section("Keyboard shortcuts")
         row("F3 / ⌘O", "Select drive or folder", "⌘R", "Scan")

@@ -30,7 +30,6 @@ struct IncrementalScanTests {
 
         let previous: ScanResult
         if fromCache {
-            // Old caches could have a zero error count even when a directory still carried the "!" flag.
             let stale = ScanResult(root: initial.root, rootPath: root.path, volume: initial.volume, isVolumeScan: false,
                                    duration: 0, fileCount: 0, folderCount: initial.folderCount, errorCount: 0, cancelled: false,
                                    extensions: initial.extensions, nameStorage: initial.nameStorage, state: initial.state)

@@ -107,7 +107,6 @@ final class AppModel {
     private(set) var scanFraction: Double = 0
     var isScanning: Bool { scanner != nil || cacheLoader != nil }
     private(set) var scanFailure: ScanError?
-    var freshScanTarget: String?
 
     /// Volumes shown in the "Select:" dropdown.
     private(set) var volumes: [VolumeInfo] = Volumes.mounted()
@@ -224,10 +223,6 @@ final class AppModel {
 
     var root: FSNode? { scanResult?.root }
 
-    func refreshVolumes() {
-        volumes = Volumes.mounted()
-    }
-
     /// Watches the scanned tree for changes (FSEvents) so that a rescan only re-reads the changed folders.
     private(set) var changeTracker: ChangeTracker?
 
@@ -236,9 +231,7 @@ final class AppModel {
     func startScan(path: String, forceFull: Bool = false) {
         let rootPath = DiskScanner(rootPath: path).rootPath
         scanFailure = nil
-        let afterSetup = freshScanTarget == path
-        freshScanTarget = nil
-        if !forceFull && !afterSetup && !isScanning && !isImporting {
+        if !forceFull && !isScanning && !isImporting {
             if let res = scanResult, let tracker = trackerForIncrementalRescan(of: res, rootPath: rootPath) {
                 rescanIncrementally(res, tracker: tracker)
                 return

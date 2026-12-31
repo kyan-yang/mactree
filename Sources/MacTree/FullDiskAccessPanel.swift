@@ -16,10 +16,9 @@ struct FullDiskAccessPlacement: Equatable {
         let available = screen.insetBy(dx: 6, dy: 6)
         let gap: CGFloat = 8
 
-        // The list is on the right of Settings. Prefer that side even if we need the narrow guide.
         for direction in [Arrow.left, .right] {
             for narrow in [false, true] {
-                let size = narrow ? CGSize(width: 88, height: 144) : CGSize(width: 168, height: 148)
+                let size = narrow ? CGSize(width: 88, height: 134) : CGSize(width: 132, height: 124)
                 let x = direction == .left ? ceil(settings.maxX + gap) : floor(settings.minX - gap - size.width)
                 let y = min(available.maxY - size.height, max(available.minY, round(settings.midY - size.height / 2)))
                 let candidate = CGRect(origin: CGPoint(x: x, y: y), size: size)
@@ -199,20 +198,20 @@ final class FullDiskAccessPanel: NSPanel {
         let height = placement.frame.height
         let compact = placement.compact
         let pointsLeft = placement.arrow == .left
-        let iconSize: CGFloat = compact ? 48 : 64
-        let arrowSize: CGFloat = compact ? 20 : 28
+        let iconSize: CGFloat = compact ? 48 : 58
+        let arrowSize: CGFloat = compact ? 20 : 26
         let spacing: CGFloat = compact ? 4 : 8
         let inset = (width - iconSize - spacing - arrowSize) / 2
         let iconX = pointsLeft ? inset + arrowSize + spacing : inset
         let arrowX = pointsLeft ? inset : inset + iconSize + spacing
         closeButton.frame = CGRect(x: 4, y: height - 28, width: 24, height: 24)
-        icon.frame = CGRect(x: iconX, y: height - 28 - iconSize, width: iconSize, height: iconSize)
+        icon.frame = CGRect(x: iconX, y: height - 21 - iconSize, width: iconSize, height: iconSize)
         arrow.frame = CGRect(x: arrowX, y: icon.frame.midY - arrowSize / 2, width: arrowSize, height: arrowSize)
         arrow.image = NSImage(systemSymbolName: pointsLeft ? "arrow.left" : "arrow.right", accessibilityDescription: nil)
         arrow.symbolConfiguration = .init(pointSize: compact ? 16 : 22, weight: .bold)
 
         caption.font = .systemFont(ofSize: compact ? 12 : 13, weight: .semibold)
-        caption.stringValue = compact ? "Drag to the\nFull Disk\nAccess list" : "Drag MacTree to the\nFull Disk Access list"
+        caption.stringValue = compact ? "Drag into\nFull Disk\nAccess" : "Drag into\nFull Disk Access"
         caption.frame = CGRect(x: 6, y: 10, width: width - 12, height: icon.frame.minY - 16)
     }
 }
@@ -249,7 +248,7 @@ private final class DraggableAppIcon: NSImageView, NSDraggingSource {
     }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        context == .outsideApplication ? [.copy, .generic, .link] : []
+        context == .outsideApplication ? .generic : []
     }
 
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {

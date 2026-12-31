@@ -26,7 +26,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
     private let workspace = NSView()
     private let scanNotice = NSStackView()
     private let noticeText = makeLabel("")
-    private let reviewAccess = NSButton(title: "Full Disk Access…", target: nil, action: nil)
 
     // Header — left panel
     private let selectLabel = makeLabel("Select:")
@@ -161,8 +160,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
         firstScan.scan.action = #selector(mtScan(_:))
         firstScan.folder.target = self
         firstScan.folder.action = #selector(mtSelectFolder(_:))
-        firstScan.settings.target = self
-        firstScan.settings.action = #selector(mtDiskAccess(_:))
         firstScan.cancel.target = self
         firstScan.cancel.action = #selector(mtCancelScan(_:))
         let content = workspace
@@ -390,8 +387,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
         contentBox.addSubview(switchView)
 
         let retry = NSButton(title: "Rescan", target: self, action: #selector(rescanDisplayedResult))
-        reviewAccess.target = self
-        reviewAccess.action = #selector(mtDiskAccess(_:))
         scanNotice.translatesAutoresizingMaskIntoConstraints = false
         scanNotice.spacing = 8
         scanNotice.alignment = .centerY
@@ -400,11 +395,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
         warning.contentTintColor = .systemOrange
         scanNotice.addArrangedSubview(warning)
         scanNotice.addArrangedSubview(noticeText)
-        for button in [reviewAccess, retry] {
-            button.bezelStyle = .rounded
-            button.controlSize = .small
-            scanNotice.addArrangedSubview(button)
-        }
+        retry.bezelStyle = .rounded
+        retry.controlSize = .small
+        scanNotice.addArrangedSubview(retry)
         scanNotice.isHidden = true
         container.addSubview(scanNotice)
         tabStripHeight = tabStrip.heightAnchor.constraint(equalToConstant: Theme.controlHeight + 2)
@@ -493,8 +486,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
         let nc = NotificationCenter.default
         observers.append(nc.addObserver(forName: .scanDidStart, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
-            FullDiskAccessPanel.dismiss()
-            _ = DiskAccess.takeTarget()
             self.scanNotice.isHidden = true
             if self.model.activeTab == .about { self.model.activeTab = .treeView }
             self.refreshDriveList()
@@ -590,7 +581,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
         model.selectedScanPath = path
         if picker === firstScan.diskPicker {
             refreshDriveList()
-            showFirstScan(DiskAccess.shouldSuggestSetup(for: path) ? .offerAccess : .ready)
+            showFirstScan(.ready)
         }
         updateHeader()
     }
@@ -798,22 +789,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
         model.startScan(path: path)
     }
 
-    // MARK: - First scan
-
-    func beginLaunch(folder: String?, restore: Bool) {
-        let pending = DiskAccess.takeTarget()
-        if let folder {
-            model.startScan(path: folder)
-        } else if let pending {
-            model.selectedScanPath = pending
-            model.freshScanTarget = pending
-            refreshDriveList()
-            showFirstScan(DiskAccess.hint() == .restricted ? .settings : .ready)
-        } else if !restore || !model.restoreLastScan() {
-            showFirstScan(DiskAccess.shouldSuggestSetup(for: model.selectedScanPath) ? .offerAccess : .ready)
-        }
-    }
-
     private func showFirstScan(_ step: FirstScanView.Step) {
         workspace.isHidden = true
         firstScan.isHidden = false
@@ -831,7 +806,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
             showWorkspace()
             refreshDriveList()
             scanNotice.isHidden = !result.cancelled && result.errorCount == 0
-            reviewAccess.isHidden = result.cancelled
             if result.cancelled {
                 noticeText.stringValue = "Scan cancelled. Results are incomplete."
             } else if result.errorCount > 0 {
@@ -851,30 +825,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
         model.startScan(path: result.rootPath, forceFull: result.cancelled)
     }
 
-    @objc func mtDiskAccess(_ sender: Any?) {
-        let path = (sender as? NSButton === reviewAccess ? model.scanResult?.rootPath : nil) ?? model.selectedScanPath
-        if NSWorkspace.shared.open(DiskAccess.settingsURL) {
-            DiskAccess.rememberTarget(path)
-            model.freshScanTarget = path
-            if !firstScan.isHidden { showFirstScan(.settings) }
-            FullDiskAccessPanel.show()
-        } else if !firstScan.isHidden {
-            showFirstScan(.settingsUnavailable)
-        } else if let window {
-            let alert = NSAlert()
-            alert.messageText = "Open Full Disk Access manually"
-            alert.informativeText = "Go to \(DiskAccess.settingsPath). Turn on MacTree or click + and select MacTree.app. Then scan again."
-            alert.beginSheetModal(for: window)
-        }
-    }
-
-    func returnedToApp() {
-        FullDiskAccessPanel.dismiss()
-        if !firstScan.isHidden, firstScan.step == .settings, DiskAccess.hint() == .readable {
-            showFirstScan(.ready)
-        }
-    }
-
     // MARK: - Actions (MacTreeActions)
 
     @objc func mtScan(_ sender: Any?) {
@@ -892,8 +842,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         panel.prompt = "Scan"
-        panel.message = "Select a drive or folder to scan"
-        panel.directoryURL = URL(fileURLWithPath: model.selectedScanPath)
+        panel.message = "Choose a folder or disk to scan."
+        panel.canCreateDirectories = false
+        panel.directoryURL = model.selectedScanPath == "/" ? FileManager.default.homeDirectoryForCurrentUser
+                                                       : URL(fileURLWithPath: model.selectedScanPath)
         panel.beginSheetModal(for: w) { [weak self] resp in
             guard let self = self, resp == .OK, let url = panel.url else { return }
             self.scanDroppedFolder(url.path)
@@ -1086,7 +1038,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
         case #selector(mtScan(_:)):
             menuItem.title = model.isScanning ? "Cancel Scan" : "Scan"
             return true
-        case #selector(mtRescan(_:)), #selector(mtFullRescan(_:)), #selector(mtDiskAccess(_:)):
+        case #selector(mtRescan(_:)), #selector(mtFullRescan(_:)):
             return !model.isScanning && !model.isImporting
         case #selector(mtSelectFolder(_:)), #selector(mtImportCSV(_:)):
             return !model.isScanning

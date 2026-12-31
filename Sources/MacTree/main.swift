@@ -6,42 +6,80 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// MACTREE_HEADLESS=1: no Dock icon, no activation, window parked off-screen (automated UI checks).
     static let headless = ProcessInfo.processInfo.environment["MACTREE_HEADLESS"] == "1"
     static let background = ProcessInfo.processInfo.environment["MACTREE_BACKGROUND"] == "1"
-    var mainWindowController: MainWindowController!
+    private var controller: NSWindowController?
+    private var mainWindowController: MainWindowController? { controller as? MainWindowController }
     private var launchFolder: String?
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         installExitTracing()
-        NSApp.appearance = AppModel.shared.options.colorTheme.appearance
-        MenuBuilder.installMainMenu()
+        MenuBuilder.installSetupMenu()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        mainWindowController = MainWindowController()
-        let argument = CommandLine.arguments.dropFirst().first { !$0.hasPrefix("-") }
-        let folder = launchFolder ?? argument.flatMap { isFolder($0) ? ($0 as NSString).standardizingPath : nil }
-        mainWindowController.beginLaunch(folder: folder, restore: ProcessInfo.processInfo.environment["MACTREE_NO_RESTORE"] == nil)
-        mainWindowController.showWindow(nil)
-        if AppDelegate.headless {
-            // Verification mode: keep the window off-screen and never steal focus (screenshots come from the SIGUSR1 hook).
-            mainWindowController.window?.setFrameOrigin(NSPoint(x: -30000, y: -30000))
-            mainWindowController.window?.orderFront(nil)
-        } else if AppDelegate.background {
-            // Background capture mode: stay on-screen behind other apps without activating or stealing focus.
-            mainWindowController.window?.center()
-            mainWindowController.window?.orderBack(nil)
-            if let wid = mainWindowController.window?.windowNumber {
-                fputs("MT-WINID: \(wid)\n", stderr)
-                fflush(stderr)
-            }
-        } else {
-            mainWindowController.window?.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
+        if AppDelegate.headless || AppDelegate.background || ProcessInfo.processInfo.environment["MACTREE_ENABLE_DEBUG_HOOKS"] == "1" {
+            installScreenshotHook()
         }
-        if AppDelegate.headless || AppDelegate.background || ProcessInfo.processInfo.environment["MACTREE_ENABLE_DEBUG_HOOKS"] == "1" { installScreenshotHook() }
+        let argument = CommandLine.arguments.dropFirst().first
+        if launchFolder == nil, let argument, !argument.hasPrefix("-") { launchFolder = argument }
+        updateAccess()
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
-        mainWindowController?.returnedToApp()
+        guard controller != nil else { return }
+        FullDiskAccessPanel.dismiss()
+        updateAccess()
+    }
+
+    private func updateAccess() {
+        let access = DiskAccess.current()
+        if access != .granted {
+            launchFolder = nil
+            if let setup = controller as? DiskAccessWindowController {
+                setup.update(access)
+                return
+            }
+            let previous = mainWindowController
+            previous?.model.cancelScan()
+            previous?.window?.orderOut(nil)
+            MenuBuilder.installSetupMenu()
+            present(DiskAccessWindowController(access: access))
+            previous?.close()
+            return
+        }
+
+        guard mainWindowController == nil else { return }
+        let setup = controller as? DiskAccessWindowController
+        FullDiskAccessPanel.dismiss()
+        NSApp.appearance = AppModel.shared.options.colorTheme.appearance
+        MenuBuilder.installMainMenu()
+        let main = MainWindowController()
+        if let folder = launchFolder {
+            launchFolder = nil
+            main.model.startScan(path: (folder as NSString).standardizingPath)
+        } else if setup == nil && ProcessInfo.processInfo.environment["MACTREE_NO_RESTORE"] == nil {
+            main.model.restoreLastScan()
+        }
+        present(main)
+        setup?.close()
+    }
+
+    private func present(_ next: NSWindowController) {
+        controller = next
+        guard let window = next.window else { return }
+        if Self.headless {
+            window.setFrameOrigin(NSPoint(x: -30000, y: -30000))
+        } else if Self.background {
+            window.center()
+        }
+        next.showWindow(nil)
+        if Self.background {
+            window.orderBack(nil)
+            fputs("MT-WINID: \(window.windowNumber)\n", stderr)
+            fflush(stderr)
+        } else if !Self.headless {
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -76,7 +114,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Clicking the Dock icon with no window open re-shows the main window.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag { mainWindowController?.showWindow(nil) }
+        updateAccess()
+        if !flag || controller is DiskAccessWindowController { controller?.showWindow(nil) }
         return true
     }
 
@@ -99,7 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var signalSource2: DispatchSourceSignal?
 
     func captureWindow() {
-        guard let window = mainWindowController?.window, let view = window.contentView else { return }
+        guard let window = controller?.window, let view = window.contentView else { return }
         let path = ProcessInfo.processInfo.environment["MACTREE_SHOT_PATH"] ?? "/tmp/mactree-shot.png"
         view.wantsLayer = true
         view.layoutSubtreeIfNeeded()
@@ -137,7 +176,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let file = ProcessInfo.processInfo.environment["MACTREE_DEBUG_ACTION_FILE"],
               let text = try? String(contentsOfFile: file, encoding: .utf8) else { return }
         try? FileManager.default.removeItem(atPath: file)
-        let model = AppModel.shared
+        guard let mainWindowController, DiskAccess.current() == .granted else {
+            fputs("MT-STATUS: Full Disk Access required\n", stderr)
+            return
+        }
+        let model = mainWindowController.model
         for raw in text.split(separator: "\n") {
             let parts = raw.split(separator: ":", maxSplits: 1).map(String.init)
             let cmd = parts[0], arg = parts.count > 1 ? parts[1] : ""
@@ -153,7 +196,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case "menu": // send a menu action by title, e.g. menu:Expand All
                 if let item = findMenuItem(titled: arg, in: NSApp.mainMenu), let sel = item.action {
                     // headless windows are never key, so resolve nil targets along our own responder chain
-                    let wc = mainWindowController!
+                    let wc = mainWindowController
                     let candidates: [AnyObject?] = [item.target, wc.treeViewController, wc, NSApp.delegate]
                     if let target = candidates.compactMap({ $0 }).first(where: { $0.responds(to: sel) }) {
                         _ = target.perform(sel, with: item)
@@ -182,7 +225,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case "sort": // sort:tree|files|types:<key>:asc|desc
                 let p = arg.split(separator: ":").map(String.init)
                 if p.count == 3 {
-                    let wc = mainWindowController!
+                    let wc = mainWindowController
                     let table: NSTableView = p[0] == "tree" ? wc.treeViewController.outlineView : (p[0] == "files" ? wc.fileViewController.tableView : wc.fileTypesViewController.tableView)
                     table.sortDescriptors = [NSSortDescriptor(key: p[1], ascending: p[2] == "asc")]
                 }
@@ -205,7 +248,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case "widen": // resize a File Types column to force a column autosave
                 mainWindowController.fileTypesViewController.tableView.tableColumns[2].width = CGFloat(Double(arg) ?? 101)
             case "dump":
-                let wc = mainWindowController!
+                let wc = mainWindowController
                 let tables: [(String, NSTableView)] = [("tree", wc.treeViewController.outlineView), ("files", wc.fileViewController.tableView), ("types", wc.fileTypesViewController.tableView)]
                 for (name, t) in tables {
                     var line = "\(name): frame=\(t.frame) hidden=\(t.isHiddenOrHasHiddenAncestor) rows=\(t.numberOfRows) header=\(String(describing: t.headerView?.frame)) scroll=\(String(describing: t.enclosingScrollView?.frame)) clip=\(String(describing: t.enclosingScrollView?.contentView.bounds))\n"
@@ -260,34 +303,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         FullDiskAccessPanel.dismiss()
-        AppModel.shared.cancelScan()
+        mainWindowController?.model.cancelScan()
         mainWindowController?.saveWindowState()
     }
 
-    /// Folder dropped on the Dock icon / opened with "Open With".
     func application(_ sender: NSApplication, openFile filename: String) -> Bool {
-        scanIfFolder(filename)
+        openFolder([filename])
     }
 
     func application(_ sender: NSApplication, openFiles filenames: [String]) {
-        let opened = filenames.contains(where: scanIfFolder)
-        sender.reply(toOpenOrPrint: opened ? .success : .failure)
+        sender.reply(toOpenOrPrint: openFolder(filenames) ? .success : .cancel)
     }
 
-    private func isFolder(_ path: String) -> Bool {
-        var isDir: ObjCBool = false
-        return FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
-    }
-
-    @discardableResult
-    private func scanIfFolder(_ path: String) -> Bool {
-        let p = (path as NSString).standardizingPath
-        guard isFolder(p) else { return false }
-        if mainWindowController == nil {
-            launchFolder = p
-            return true
+    private func openFolder(_ filenames: [String]) -> Bool {
+        guard DiskAccess.current() == .granted else {
+            if controller != nil {
+                updateAccess()
+                controller?.showWindow(nil)
+            }
+            return false
         }
-        AppModel.shared.startScan(path: p)
+        guard let path = filenames.first(where: { path in
+            var directory: ObjCBool = false
+            return FileManager.default.fileExists(atPath: path, isDirectory: &directory) && directory.boolValue
+        }) else { return false }
+        if controller == nil {
+            launchFolder = path
+        } else {
+            updateAccess()
+            mainWindowController?.model.startScan(path: path)
+        }
         return true
     }
 }

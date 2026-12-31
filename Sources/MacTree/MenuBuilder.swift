@@ -3,7 +3,6 @@ import AppKit
 /// Selectors handled by MainWindowController (responder chain).
 @objc protocol MacTreeActions: AnyObject {
     @objc func mtScan(_ sender: Any?)
-    @objc func mtDiskAccess(_ sender: Any?)
     @objc func mtCancelScan(_ sender: Any?)
     @objc func mtSelectFolder(_ sender: Any?)
     @objc func mtRescan(_ sender: Any?)
@@ -118,6 +117,19 @@ enum MenuBuilder {
         return it
     }
 
+    static func installSetupMenu() {
+        let main = NSMenu()
+        let appMenu = NSMenu()
+        item(appMenu, "Hide MacTree", #selector(NSApplication.hide(_:)), "h", [.command])
+        item(appMenu, "Close", #selector(NSWindow.performClose(_:)), "w", [.command])
+        appMenu.addItem(.separator())
+        item(appMenu, "Quit MacTree", #selector(NSApplication.terminate(_:)), "q", [.command])
+        let appItem = NSMenuItem()
+        appItem.submenu = appMenu
+        main.addItem(appItem)
+        NSApp.mainMenu = main
+    }
+
     static func installMainMenu() {
         let main = NSMenu()
 
@@ -125,7 +137,6 @@ enum MenuBuilder {
         let appMenu = NSMenu()
         item(appMenu, "About MacTree", #selector(MacTreeActions.mtShowAbout(_:)))
         item(appMenu, "Check for Updates…", #selector(MacTreeActions.mtCheckForUpdates(_:)))
-        item(appMenu, "Full Disk Access…", #selector(MacTreeActions.mtDiskAccess(_:)))
         appMenu.addItem(.separator())
         item(appMenu, "Hide MacTree", #selector(NSApplication.hide(_:)), "h", [.command])
         item(appMenu, "Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option])

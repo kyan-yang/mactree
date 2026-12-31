@@ -1,45 +1,113 @@
-import Foundation
+import AppKit
 
 enum DiskAccess {
-    static let settingsURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!
-    static let settingsPath = "System Settings › Privacy & Security › Full Disk Access"
-    private static let pendingKey = "mactree.pendingAccessTarget"
-    private static let suppressKey = "mactree.suppressFullDiskAccessAlert"
+    case granted, required, unverified
 
-    // macOS has no general Full Disk Access status API. Only use this hint to
-    // choose the initial action, never to label a scan or decide it succeeded.
-    enum Hint {
-        case restricted, readable, unknown
+    static let settingsURL = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles")!
+
+    static var supportsDrag: Bool {
+        !ProcessInfo.processInfo.isOperatingSystemAtLeast(.init(majorVersion: 27, minorVersion: 3, patchVersion: 0))
     }
 
-    static func hint() -> Hint {
-        let environment = ProcessInfo.processInfo.environment
-        if environment["MACTREE_DEBUG_NO_FDA"] == "1" { return .restricted }
-        let library = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library")
-        var result = Hint.unknown
-        for name in ["Mail", "Messages"] {
-            let path = library.appendingPathComponent(name, isDirectory: true).path
-            if let directory = opendir(path) {
-                closedir(directory)
-                result = .readable
-            } else if errno == EPERM || errno == EACCES {
-                return .restricted
+    // macOS has no general Full Disk Access status API. Check whether the system
+    // lets this process open a protected file. Never read or query its contents.
+    static func current() -> Self {
+        if ProcessInfo.processInfo.environment["MACTREE_DEBUG_NO_FDA"] == "1" { return .required }
+        return check { path in
+            let fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+            guard fd >= 0 else { return errno }
+            close(fd)
+            return 0
+        }
+    }
+
+    static func check(openError: (String) -> Int32) -> Self {
+        let relative = "/Library/Application Support/com.apple.TCC/TCC.db"
+        for path in [relative, NSHomeDirectory() + relative] {
+            switch openError(path) {
+            case 0: return .granted
+            case EPERM: return .required
+            case ENOENT, ENOTDIR, EACCES: continue
+            default: return .unverified
             }
         }
-        return result
+        return .unverified
+    }
+}
+
+final class DiskAccessWindowController: NSWindowController {
+    private let message = NSTextField(wrappingLabelWithString: "")
+    private let button = NSButton(title: "Open System Settings…", target: nil, action: nil)
+    private var openedSettings = false
+
+    init(access: DiskAccess) {
+        let window = MacTreeWindow(contentRect: NSRect(x: 0, y: 0, width: 378, height: 238),
+                                   styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.title = "MacTree"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.tabbingMode = .disallowed
+        window.isMovableByWindowBackground = true
+        window.isRestorable = false
+        window.isReleasedWhenClosed = false
+        window.center()
+        super.init(window: window)
+        let icon = NSImageView()
+        icon.image = NSApp.applicationIconImage
+        icon.imageScaling = .scaleProportionallyUpOrDown
+        icon.setAccessibilityElement(false)
+        let title = NSTextField(labelWithString: "MacTree needs Full Disk Access")
+        title.font = .systemFont(ofSize: 17, weight: .semibold)
+        message.alignment = .center
+        message.font = .systemFont(ofSize: 13)
+        message.preferredMaxLayoutWidth = 320
+        button.bezelStyle = .rounded
+        button.controlSize = .large
+        button.keyEquivalent = "\r"
+        button.target = self
+        button.action = #selector(openSettings)
+        let group = NSStackView(views: [icon, title, message, button])
+        group.orientation = .vertical
+        group.alignment = .centerX
+        group.spacing = 6
+        group.setCustomSpacing(16, after: message)
+        group.translatesAutoresizingMaskIntoConstraints = false
+        let content = window.contentView!
+        content.addSubview(group)
+        NSLayoutConstraint.activate([
+            group.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            group.centerYAnchor.constraint(equalTo: content.centerYAnchor, constant: -2),
+            icon.widthAnchor.constraint(equalToConstant: 68),
+            icon.heightAnchor.constraint(equalToConstant: 68),
+            message.widthAnchor.constraint(equalToConstant: 320),
+            button.widthAnchor.constraint(greaterThanOrEqualToConstant: 220)
+        ])
+        update(access)
     }
 
-    static func shouldSuggestSetup(for path: String, defaults: UserDefaults = .standard) -> Bool {
-        path == "/" && !defaults.bool(forKey: suppressKey) && hint() != .readable
+    required init?(coder: NSCoder) { fatalError() }
+
+    func update(_ access: DiskAccess) {
+        window?.hidesOnDeactivate = false
+        if access == .unverified {
+            message.stringValue = "MacTree couldn’t verify access. Check that it’s on in System Settings, then reopen MacTree."
+        } else if !DiskAccess.supportsDrag {
+            message.stringValue = "In Full Disk Access, click + and choose MacTree. Allow access to the entire disk."
+        } else if openedSettings {
+            message.stringValue = "Turn on MacTree in Full Disk Access. If it’s already on, quit and reopen MacTree."
+        } else {
+            message.stringValue = "This lets MacTree measure protected folders like Mail and Messages."
+        }
     }
 
-    static func rememberTarget(_ path: String, defaults: UserDefaults = .standard) {
-        defaults.set(path, forKey: pendingKey)
-    }
-
-    static func takeTarget(defaults: UserDefaults = .standard) -> String? {
-        let path = defaults.string(forKey: pendingKey)
-        if path != nil { defaults.removeObject(forKey: pendingKey) }
-        return path
+    @objc private func openSettings() {
+        window?.hidesOnDeactivate = true
+        guard NSWorkspace.shared.open(DiskAccess.settingsURL) else {
+            window?.hidesOnDeactivate = false
+            message.stringValue = "Open System Settings › Privacy & Security › Full Disk Access and turn on MacTree."
+            return
+        }
+        openedSettings = true
+        if DiskAccess.supportsDrag { FullDiskAccessPanel.show() }
     }
 }
