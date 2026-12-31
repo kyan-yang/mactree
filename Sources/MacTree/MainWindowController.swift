@@ -96,7 +96,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
         super.init(window: window)
         window.delegate = self
         buildUI()
-        window.initialFirstResponder = treeViewController.outlineView
         for t in [treeViewController.outlineView, fileViewController.tableView, fileTypesViewController.tableView] { t.removeDuplicateColumns() }
         observe()
         refreshDriveList()

@@ -189,7 +189,6 @@ struct FirstLaunchTests {
         let content = try #require(window.contentView)
         let scan = try #require(visibleButtons(in: content).first { $0.title == "Scan" })
         let outline = controller.treeViewController.outlineView
-        #expect(window.initialFirstResponder === outline)
         #expect(window.makeFirstResponder(outline))
 
         var finished = NotificationCenter.default.notifications(named: .scanDidFinish).makeAsyncIterator()
