@@ -18,7 +18,7 @@ struct FullDiskAccessPlacement: Equatable {
 
         for direction in [Arrow.left, .right] {
             for narrow in [false, true] {
-                let size = narrow ? CGSize(width: 88, height: 134) : CGSize(width: 132, height: 124)
+                let size = narrow ? CGSize(width: 88, height: 104) : CGSize(width: 132, height: 114)
                 let x = direction == .left ? ceil(settings.maxX + gap) : floor(settings.minX - gap - size.width)
                 let y = min(available.maxY - size.height, max(available.minY, round(settings.midY - size.height / 2)))
                 let candidate = CGRect(origin: CGPoint(x: x, y: y), size: size)
@@ -86,7 +86,7 @@ final class FullDiskAccessPanel: NSPanel {
 
     private let icon = DraggableAppIcon()
     private let arrow = NSImageView()
-    private let caption = NSTextField(wrappingLabelWithString: "")
+    private let caption = NSTextField(labelWithString: "")
     private let closeButton = NSButton()
 
     override var canBecomeKey: Bool { false }
@@ -211,8 +211,8 @@ final class FullDiskAccessPanel: NSPanel {
         arrow.symbolConfiguration = .init(pointSize: compact ? 16 : 22, weight: .bold)
 
         caption.font = .systemFont(ofSize: compact ? 12 : 13, weight: .semibold)
-        caption.stringValue = compact ? "Drag into\nFull Disk\nAccess" : "Drag into\nFull Disk Access"
-        caption.frame = CGRect(x: 6, y: 10, width: width - 12, height: icon.frame.minY - 16)
+        caption.stringValue = compact ? "Drag to list" : "Drag icon to list"
+        caption.frame = CGRect(x: 4, y: 12, width: width - 8, height: caption.intrinsicContentSize.height)
     }
 }
 

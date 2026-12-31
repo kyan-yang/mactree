@@ -27,6 +27,17 @@ struct FirstLaunchTests {
         #expect(DiskAccess.check { _ in ENOENT } == .unverified)
         #expect(DiskAccess.check { _ in EIO } == .unverified)
         #expect(DiskAccess.check { $0.hasPrefix("/Library/") ? EPERM : 0 } == .required)
+        #expect(DiskAccess.check { $0.hasPrefix("/Library/") ? 0 : EPERM } == .required)
+        #expect(DiskAccess.check { $0.hasPrefix("/Library/") ? EACCES : 0 } == .granted)
+        #expect(DiskAccess.check { $0.hasPrefix("/Library/") ? 0 : EIO } == .unverified)
+    }
+
+    @Test func setupNeverEnablesScanShortcuts() {
+        _ = NSApplication.shared
+        MenuBuilder.installSetupMenu()
+        let items = NSApp.mainMenu?.items.flatMap { $0.submenu?.items ?? [] } ?? []
+        let shortcuts = items.filter { !$0.isSeparatorItem }.map(\.keyEquivalent)
+        #expect(shortcuts == ["h", "w", "q"])
     }
 
     @Test func authorizedStartupDoesNotAutomaticallyScanTheDisk() throws {

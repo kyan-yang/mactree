@@ -11,8 +11,16 @@ assert os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("RUNNER_OS")=="macOS"
 sp.run(["swiftc", "scripts/cloud_input.swift", "-o", "build/cloud_input"],check=True)
 def desktop(label):
     print("Desktop",label,flush=True)
-    sp.run(["build/cloud_input","check"],check=True)
+    view = sp.check_output(["build/cloud_input","check"], text=True)
+    print(view,flush=True)
     sp.run(["screencapture","-x","-m",str(p/(label+"-desktop.png"))],check=True)
+    if '378.0, 238.0' in view:
+        import re
+        rect = re.search(r'com.kyanyang.mactree \(([0-9]+).0, ([0-9]+).0, 378.0, 238.0\)',view)
+        if rect:
+            x,y = map(int,rect.groups())
+            sp.run(['screencapture','-x','-R'+str(x-16)+','+str(y-16)+',410,270',str(p/(label+'-window.png'))],check=True)
+    return view
 def event(action,delay=0.6):
     sp.run(["build/cloud_input",action],check=True)
     time.sleep(delay)
@@ -55,11 +63,14 @@ blocked.mkdir()
 blocked.chmod(0)
 def exercise(send):
     send('scan:'+str(fixture)+'\nrestore\nmenu:Select Drive / Folder…')
-    desktop('no-scan')
+    event('try-scan')
+    assert '378.0, 238.0' in desktop('no-scan')
     event('open-settings',6.0)
     desktop('settings')
     event('cancel')
     desktop('drag-cancelled')
+    event('shift-settings',.9)
+    desktop('moved')
     event('drag',1.2)
     desktop('after-drop')
     event('close')
@@ -87,7 +98,25 @@ def noaccess(send):
     send('restore\nmenu:Scan\nscan:'+str(fixture))
     desktop('folder-blocked')
     event('close-gate')
-    print("gate close return",sp.run(['pgrep','-x','MacTree'],capture_output=True).returncode)
+    assert sp.run(['pgrep','-x','MacTree'],capture_output=True).returncode != 0, 'Close must quit'
+def finder():
+    sp.run(['csrutil','status'])
+    sp.run(['open','-R','/Applications/MacTree.app'],check=True)
+    ready(lambda: 'foreground com.apple.finder ' in sp.check_output(['build/cloud_input','check'],text=True))
+    time.sleep(1)
+    event('finder-open',2)
+    view = desktop('finder')
+    if 'foreground com.kyanyang.mactree' not in view:
+        print('Finder did not open MacTree',flush=True)
+        return
+    if '378.0, 238.0' in view:
+        event('try-scan')
+        sp.run(['open','-a','/Applications/MacTree.app',str(fixture)])
+        time.sleep(.65)
+        desktop('finder-blocked')
+    event('exit')
+    ready(lambda: sp.run(['pgrep','-x','MacTree'],capture_output=True).returncode)
+finder()
 start('first-launch')
 start('access',noFDA,exercise=exercise)
 start('normal',exercise=normal,terminal=True)
