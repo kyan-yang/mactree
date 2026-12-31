@@ -6,6 +6,20 @@ struct DiskAccessHintTests {
     private let screen = CGRect(x: 0, y: 40, width: 1024, height: 704)
     private let settings = CGRect(x: 112, y: 64, width: 800, height: 640)
 
+    @Test @MainActor func iconTitleAndGripStartTheSameDrag() throws {
+        _ = NSApplication.shared
+        let card = PermissionCard(frame: NSRect(x: 0, y: 0, width: 320, height: 122))
+        let icon = try #require(card.hitTest(CGPoint(x: 62, y: 99)))
+        #expect(icon is NSDraggingSource)
+        #expect(card.hitTest(CGPoint(x: 105, y: 99)) === icon)
+        #expect(card.hitTest(CGPoint(x: 260, y: 99)) === icon)
+        let close = try #require(card.hitTest(CGPoint(x: 300, y: 79)) as? NSButton)
+        var dismissed = false
+        card.onDismiss = { dismissed = true }
+        close.performClick(nil)
+        #expect(dismissed)
+    }
+
     @Test func hintSettlesAfterSettingsMovesAndLeavesForAuthentication() {
         var anchor = HintAnchor()
         let first = SettingsWindow(id: 42, frame: settings)
