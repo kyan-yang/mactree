@@ -1,0 +1,30 @@
+# MacTree
+
+Fast, open-source macOS disk-space analyzer inspired by [WizTree](https://www.diskanalyzer.com). Built in Swift and AppKit with zero dependencies.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/mactree-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="assets/mactree-light.png">
+  <img alt="MacTree" src="assets/mactree-dark.png">
+</picture>
+
+## Install
+
+Requires macOS 13+ and Xcode Command Line Tools (`xcode-select --install`). Building from source takes ~20 seconds and skips Gatekeeper warnings:
+
+```bash
+git clone https://github.com/kyan-yang/mactree.git
+cd mactree && ./build.sh --install
+```
+
+To update later, run `git pull && ./build.sh --install` (or check **MacTree ▸ Check for Updates…**). An ad-hoc signed Apple Silicon zip is also on [Releases](https://github.com/kyan-yang/mactree/releases) if you prefer not to build (`xattr -cr /Applications/MacTree.app`).
+
+On first launch, grant **Full Disk Access** in System Settings so MacTree can scan protected folders without per-folder permission prompts.
+
+## How it works
+
+MacTree reads directories in bulk via `getattrlistbulk(2)` across parallel workers into 96-byte nodes with names in a bump arena—scanning `/Applications` (318k files, 30k folders, 27.5 GB allocated) in ~1.4 s on an Apple M5 with a 0-byte diff against `du -sk`. Finished scans cache to disk (LZ4) and use FSEvents to mark deleted or modified files live and rescan only changed folders on `F5`. It also supports query filters (`*.mp4 | *.mkv >100m`, `/regex`, size/date predicates) and imports/exports WizTree CSVs.
+
+## License
+
+MIT — see [LICENSE](LICENSE). MacTree is independent; WizTree is a trademark of Antibody Software.
