@@ -18,7 +18,7 @@ struct FullDiskAccessPlacement: Equatable {
 
         for direction in [Arrow.left, .right] {
             for narrow in [false, true] {
-                let size = narrow ? CGSize(width: 88, height: 104) : CGSize(width: 132, height: 114)
+                let size = CGSize(width: narrow ? 88 : 132, height: 144)
                 let x = direction == .left ? ceil(settings.maxX + gap) : floor(settings.minX - gap - size.width)
                 let y = min(available.maxY - size.height, max(available.minY, round(settings.midY - size.height / 2)))
                 let candidate = CGRect(origin: CGPoint(x: x, y: y), size: size)
@@ -86,7 +86,8 @@ final class FullDiskAccessPanel: NSPanel {
 
     private let icon = DraggableAppIcon()
     private let arrow = NSImageView()
-    private let caption = NSTextField(labelWithString: "")
+    private let caption = NSTextField(wrappingLabelWithString: "Turn on MacTree")
+    private let hint = NSTextField(wrappingLabelWithString: "Not listed?\nDrag to add.")
     private let closeButton = NSButton()
 
     override var canBecomeKey: Bool { false }
@@ -184,12 +185,12 @@ final class FullDiskAccessPanel: NSPanel {
         icon.image = NSApp.applicationIconImage
         icon.imageScaling = .scaleProportionallyUpOrDown
         icon.setAccessibilityLabel(Bundle.main.bundleURL.lastPathComponent)
-        icon.setAccessibilityHelp("Drag this icon to the Full Disk Access list in System Settings.")
+        icon.setAccessibilityHelp("Turn on MacTree in System Settings under Full Disk Access. If MacTree isn’t listed, drag this icon to the list.")
         arrow.contentTintColor = .controlAccentColor
         arrow.setAccessibilityElement(false)
+        hint.alignment = .center
         caption.alignment = .center
-        caption.textColor = .labelColor
-        for view in [closeButton, icon, arrow, caption] { background.addSubview(view) }
+        for view in [closeButton, icon, arrow, caption, hint] { background.addSubview(view) }
     }
 
     private func place(_ placement: FullDiskAccessPlacement) {
@@ -211,8 +212,13 @@ final class FullDiskAccessPanel: NSPanel {
         arrow.symbolConfiguration = .init(pointSize: compact ? 16 : 22, weight: .bold)
 
         caption.font = .systemFont(ofSize: compact ? 12 : 13, weight: .semibold)
-        caption.stringValue = compact ? "Drag to apps" : "Drag to app list"
-        caption.frame = CGRect(x: 4, y: 12, width: width - 8, height: caption.intrinsicContentSize.height)
+        hint.font = .systemFont(ofSize: compact ? 11 : 12)
+        var bottom: CGFloat = 10
+        for label in [hint, caption] {
+            label.preferredMaxLayoutWidth = width - 8
+            label.frame = CGRect(x: 4, y: bottom, width: width - 8, height: label.intrinsicContentSize.height)
+            bottom = label.frame.maxY + 2
+        }
     }
 }
 
