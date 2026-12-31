@@ -19,11 +19,11 @@ cd mactree && ./build.sh --install
 
 To update later, run `git pull && ./build.sh --install` (or check **MacTree ▸ Check for Updates…**). An ad-hoc signed Apple Silicon zip is also on [Releases](https://github.com/kyan-yang/mactree/releases) if you prefer not to build (`xattr -cr /Applications/MacTree.app`).
 
-On first launch, grant **Full Disk Access** in System Settings so MacTree can scan protected folders without per-folder permission prompts.
+MacTree requires **Full Disk Access** to measure protected folders. Open MacTree from Applications and click **Open System Settings…**. Turn on MacTree, or click **+** to add it if it’s missing. On macOS 27.3 and later, access to individual folders won’t unlock MacTree. Choose **Quit & Reopen** if macOS asks.
 
 ## How it works
 
-MacTree reads directories in bulk via `getattrlistbulk(2)` across parallel workers into 96-byte nodes with names in a bump arena—scanning `/Applications` (318k files, 30k folders, 27.5 GB allocated) in ~1.4 s on an Apple M5 with a 0-byte diff against `du -sk`. Finished scans cache to disk (LZ4) and use FSEvents to mark deleted or modified files live and rescan only changed folders on `F5`. It also supports query filters (`*.mp4 | *.mkv >100m`, `/regex`, size/date predicates) and imports/exports WizTree CSVs.
+MacTree reads directories in bulk via `getattrlistbulk(2)` across parallel workers into 96-byte nodes with names in a bump arena—scanning `/Applications` (318k files, 30k folders, 27.5 GB allocated) in ~1.4 s on an Apple M5 with a 0-byte diff against `du -sk`. MacTree caches finished scans on disk (LZ4) and uses FSEvents to mark deleted or modified files. Press `F5` to rescan changed folders and retry any that MacTree couldn’t read. It also supports query filters (`*.mp4 | *.mkv >100m`, `/regex`, size/date predicates) and imports/exports WizTree CSVs.
 
 ## License
 

@@ -65,6 +65,13 @@ enum ScanError: Error, LocalizedError {
     }
 }
 
+final class CancelFlag {
+    private let lock = UnfairLock()
+    private var cancelled = false
+    var isCancelled: Bool { lock.withLock { cancelled } }
+    func cancel() { lock.withLock { cancelled = true } }
+}
+
 /// A tiny wrapper around `os_unfair_lock` with a stable address (the lock must never be copied).
 final class UnfairLock {
     private let p: UnsafeMutablePointer<os_unfair_lock>
@@ -101,6 +108,7 @@ final class DiskScanner {
     private let stateLock = UnfairLock()
     private var _progress = ScanProgress()
     private var readFailures: Set<String> = []
+    private var staleListings: [FSNode] = []
     private var _cancelled = false
     private let startTime = Date()
 
@@ -187,18 +195,18 @@ final class DiskScanner {
 
     // MARK: - Implementation
 
-    private func run() -> Result<ScanResult, Error> {
+    private func rootMetadata() throws -> stat {
+        let fd = open(rootPath, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
+        guard fd >= 0 else { throw ScanError.cannotOpen(rootPath, errno) }
+        defer { close(fd) }
         var st = stat()
-        guard stat(rootPath, &st) == 0 else {
-            return .failure(ScanError.cannotOpen(rootPath, errno))
-        }
-        let isDir = (st.st_mode & S_IFMT) == S_IFDIR
-        guard isDir else { return .failure(ScanError.cannotOpen(rootPath, ENOTDIR)) }
-        // Probe readability of the root itself so that an unreadable root fails instead of yielding an empty tree.
-        let probe = open(rootPath, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
-        if probe < 0 { return .failure(ScanError.cannotOpen(rootPath, errno)) }
-        close(probe)
+        guard fstat(fd, &st) == 0 else { throw ScanError.cannotOpen(rootPath, errno) }
+        return st
+    }
 
+    private func run() -> Result<ScanResult, Error> {
+        let st: stat
+        do { st = try rootMetadata() } catch { return .failure(error) }
         let rootDev = UInt32(truncatingIfNeeded: st.st_dev)
         let setup = DiskScanner.setup(rootPath: rootPath, rootDev: rootDev)
         allowedDevices = setup.allowedDevices
@@ -282,6 +290,12 @@ final class DiskScanner {
         guard let state = previous.state, previous.rootPath == rootPath else {
             return .failure(ScanError.cannotOpen(rootPath, EINVAL))
         }
+        do {
+            let st = try rootMetadata()
+            guard UInt32(truncatingIfNeeded: st.st_dev) == state.rootDev else {
+                return .failure(ScanError.cannotOpen(rootPath, EXDEV))
+            }
+        } catch { return .failure(error) }
         self.previous = previous
         allowedDevices = state.allowedDevices
         skipPaths = state.skipPaths
@@ -312,11 +326,8 @@ final class DiskScanner {
         var tasks: [DirTask] = []
         func addTask(_ path: String, recursive: Bool) {
             guard let node = root.node(atPath: path), node.kind == .directory else { return }
-            var st = stat()
-            guard stat(path, &st) == 0 else { return }   // vanished: the parent's re-read drops it
-            let dev = UInt32(truncatingIfNeeded: st.st_dev)
-            // isMountPoint: verify the device before opening — the directory may have become a mount point.
-            tasks.append(DirTask(node: node, path: path, dev: dev, entryHint: Int32(min(node.children.count, 1 << 30)),
+            // Workers check the current device and report inaccessible paths, even if stat fails.
+            tasks.append(DirTask(node: node, path: path, dev: state.rootDev, entryHint: Int32(min(node.children.count, 1 << 30)),
                                  isMountPoint: node.parent != nil, existing: node.children, recursive: recursive))
         }
         for p in recursiveRoots.sorted() { addTask(p, recursive: true) }
@@ -329,6 +340,12 @@ final class DiskScanner {
             pending = tasks
             runWorkers()
         }
+        // A child may have its own rescan task. Wait for all workers before detaching it.
+        for dir in staleListings {
+            releaseHardLinkClaims(in: dir)
+            FSNode.releaseTree(dir)
+        }
+        staleListings.removeAll()
         // Vanished sub-trees: release iteratively (deinit chains would overflow the stack on deep trees).
         let removed = removedTrees
         removedTrees = []
@@ -623,6 +640,10 @@ final class DiskScanner {
             for c in old { map[c.name] = c }
             existingByName = map
             dir.flags.subtract([.accessDenied, .dataless, .mountPoint])
+            dir.size = 0
+            dir.allocated = 0
+            dir.fileCount = 0
+            dir.folderCount = 0
         }
         /// Drops the previous children that were not seen again (and releases their sub-trees).
         func dropVanished(_ map: [String: FSNode]) {
@@ -635,9 +656,10 @@ final class DiskScanner {
             if !gone.isEmpty { queueCond.lock(); removedTrees.append(contentsOf: gone); queueCond.unlock() }
         }
 
-        func markUnreadable() {
+        func markUnreadable(discardListing: Bool) {
             dir.flags.insert(.accessDenied)
             stateLock.withLock {
+                if discardListing, !dir.children.isEmpty { staleListings.append(dir) }
                 readFailures.insert(path)
                 _progress.errors = readFailures.count
             }
@@ -646,11 +668,9 @@ final class DiskScanner {
         var dev = task.dev
         if task.isMountPoint {
             // Decide before opening (opening is what would resolve a trigger / spin up a disk image).
-            // Incremental rescan: a directory that cannot be read any more keeps its previous children; its
-            // parent's re-read (this pass or the next) drops or re-flags it.
             var st = stat()
             guard stat(path, &st) == 0 else {
-                if errno == EACCES || errno == EPERM { markUnreadable() }
+                if errno != ENOENT && errno != ENOTDIR { markUnreadable(discardListing: true) }
                 return []
             }
             dev = UInt32(truncatingIfNeeded: st.st_dev)
@@ -670,7 +690,7 @@ final class DiskScanner {
             case ENOENT, ENOTDIR, ELOOP:
                 break   // vanished or replaced while scanning
             default:
-                markUnreadable()
+                markUnreadable(discardListing: true)
             }
             return []
         }
@@ -704,7 +724,7 @@ final class DiskScanner {
             if count < 0 {
                 if errno == EINTR { continue }
                 if errno == EDEADLK { dir.flags.insert(.dataless); break }
-                markUnreadable()
+                markUnreadable(discardListing: false)
                 break
             }
             if count == 0 { break }

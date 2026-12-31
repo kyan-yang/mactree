@@ -20,7 +20,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             installScreenshotHook()
         }
         let argument = CommandLine.arguments.dropFirst().first
-        if launchFolder == nil, let argument, !argument.hasPrefix("-") { launchFolder = argument }
+        if launchFolder == nil, let argument, !argument.isEmpty, !argument.hasPrefix("-") {
+            launchFolder = URL(fileURLWithPath: argument).standardizedFileURL.path
+        }
         updateAccess()
     }
 
@@ -30,37 +32,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateAccess()
     }
 
-    private func updateAccess() {
+    @discardableResult
+    private func updateAccess() -> Bool {
         let access = DiskAccess.current()
         if access != .granted {
             launchFolder = nil
             if let setup = controller as? DiskAccessWindowController {
                 setup.update(access)
-                return
+                return false
             }
             let previous = mainWindowController
-            previous?.model.cancelScan()
+            if let window = previous?.window, let sheet = window.attachedSheet {
+                window.endSheet(sheet, returnCode: .cancel)
+            }
             previous?.window?.orderOut(nil)
             MenuBuilder.installSetupMenu()
             present(DiskAccessWindowController(access: access))
             previous?.close()
-            return
+            previous?.model.suspendForDiskAccess()
+            return false
         }
 
-        guard mainWindowController == nil else { return }
+        if mainWindowController != nil { return true }
         let setup = controller as? DiskAccessWindowController
         FullDiskAccessPanel.dismiss()
         NSApp.appearance = AppModel.shared.options.colorTheme.appearance
         MenuBuilder.installMainMenu()
         let main = MainWindowController()
+        main.model.requireDiskAccess = { [weak self] in self?.updateAccess() == true }
+        present(main)
+        setup?.close()
         if let folder = launchFolder {
             launchFolder = nil
-            main.model.startScan(path: (folder as NSString).standardizingPath)
+            main.model.startScan(path: folder)
         } else if setup == nil && ProcessInfo.processInfo.environment["MACTREE_NO_RESTORE"] == nil {
             main.model.restoreLastScan()
         }
-        present(main)
-        setup?.close()
+        return true
     }
 
     private func present(_ next: NSWindowController) {

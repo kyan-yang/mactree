@@ -333,6 +333,7 @@ enum ScanCache {
                 for (i, c) in chunks.enumerated() {
                     let s = i & 1
                     free[s].wait()
+                    if Thread.current.isCancelled { return }
                     let n = compression_decode_buffer(slots[s].buf, chunkRawSize * 2, (base + c.offset).assumingMemoryBound(to: UInt8.self), c.comp, nil, COMPRESSION_LZ4)
                     slots[s].size = n
                     if n != c.raw { slots[s].error = CacheError.corrupt("chunk \(i) decodes to \(n) bytes, expected \(c.raw)") }
@@ -429,7 +430,10 @@ enum ScanCache {
                 chunkIndex += 1
             }
             // Let the decoder finish (it may be blocked on a free slot).
-            if readerError != nil { for s in 0..<2 { free[s].signal() } }
+            if readerError != nil {
+                decoder.cancel()
+                for slot in free { slot.signal() }
+            }
             while decoder.isExecuting { Thread.sleep(forTimeInterval: 0.001) }
             if let e = readerError { throw e }
             guard index == header.nodeCount, stack.isEmpty, pendingRootChildren == UInt32(root.children.count) else {

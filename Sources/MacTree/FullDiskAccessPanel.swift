@@ -211,7 +211,7 @@ final class FullDiskAccessPanel: NSPanel {
         arrow.symbolConfiguration = .init(pointSize: compact ? 16 : 22, weight: .bold)
 
         caption.font = .systemFont(ofSize: compact ? 12 : 13, weight: .semibold)
-        caption.stringValue = compact ? "Drag to list" : "Drag icon to list"
+        caption.stringValue = compact ? "Drag to apps" : "Drag to app list"
         caption.frame = CGRect(x: 4, y: 12, width: width - 8, height: caption.intrinsicContentSize.height)
     }
 }

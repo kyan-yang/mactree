@@ -434,6 +434,22 @@ final class SwitchView: NSView {
 
 /// Value cell used in grids: right-aligned text with WizTree formatting.
 final class GridTextCell: NSTableCellView {
+    static func unreadable(in table: NSTableView, column: NSTableColumn) -> GridTextCell? {
+        let key = column.identifier.rawValue
+        switch key {
+        case "percent", "size", "allocated", "items", "files", "folders": break
+        default: return nil
+        }
+        let id = NSUserInterfaceItemIdentifier("unreadable." + key)
+        let cell = table.makeView(withIdentifier: id, owner: nil) as? GridTextCell ?? GridTextCell(frame: .zero)
+        cell.identifier = id
+        cell.label.font = Theme.font
+        cell.label.alignment = key == "percent" ? .center : .right
+        cell.label.stringValue = key == "percent" ? "Unreadable" : "—"
+        cell.toolTip = "MacTree couldn’t read this folder. Its size and item counts are unknown."
+        return cell
+    }
+
     let label = NSTextField(labelWithString: "")
     override init(frame: NSRect) {
         super.init(frame: frame)

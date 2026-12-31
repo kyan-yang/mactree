@@ -968,6 +968,7 @@ final class FileViewController: NSViewController, NSTableViewDataSource, NSTable
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard let col = tableColumn, row < rows.count else { return nil }
         let n = rows[row]
+        if n.isUnreadable, let cell = GridTextCell.unreadable(in: tableView, column: col) { return cell }
         switch col.identifier.rawValue {
         case "name":
             let cell = (tableView.makeView(withIdentifier: col.identifier, owner: nil) as? GridIconTextCell) ?? GridIconTextCell(frame: .zero)

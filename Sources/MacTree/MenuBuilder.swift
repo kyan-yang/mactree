@@ -118,6 +118,8 @@ enum MenuBuilder {
     }
 
     static func installSetupMenu() {
+        NSApp.windowsMenu = nil
+        NSApp.helpMenu = nil
         let main = NSMenu()
         let appMenu = NSMenu()
         item(appMenu, "Hide MacTree", #selector(NSApplication.hide(_:)), "h", [.command])

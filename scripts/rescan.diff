@@ -1,0 +1,73 @@
+diff --git a/Sources/MacTree/Scanner.swift b/Sources/MacTree/Scanner.swift
+index 1eb46ef..c448c0d 100644
+--- a/Sources/MacTree/Scanner.swift
++++ b/Sources/MacTree/Scanner.swift
+@@ -110,0 +111 @@ final class DiskScanner {
++    private var staleListings: [FSNode] = []
+@@ -197 +198,4 @@ final class DiskScanner {
+-    private func run() -> Result<ScanResult, Error> {
++    private func rootMetadata() throws -> stat {
++        let fd = open(rootPath, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
++        guard fd >= 0 else { throw ScanError.cannotOpen(rootPath, errno) }
++        defer { close(fd) }
+@@ -199,9 +203,3 @@ final class DiskScanner {
+-        guard stat(rootPath, &st) == 0 else {
+-            return .failure(ScanError.cannotOpen(rootPath, errno))
+-        }
+-        let isDir = (st.st_mode & S_IFMT) == S_IFDIR
+-        guard isDir else { return .failure(ScanError.cannotOpen(rootPath, ENOTDIR)) }
+-        // Probe readability of the root itself so that an unreadable root fails instead of yielding an empty tree.
+-        let probe = open(rootPath, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+-        if probe < 0 { return .failure(ScanError.cannotOpen(rootPath, errno)) }
+-        close(probe)
++        guard fstat(fd, &st) == 0 else { throw ScanError.cannotOpen(rootPath, errno) }
++        return st
++    }
+@@ -208,0 +207,3 @@ final class DiskScanner {
++    private func run() -> Result<ScanResult, Error> {
++        let st: stat
++        do { st = try rootMetadata() } catch { return .failure(error) }
+@@ -291,0 +293,6 @@ final class DiskScanner {
++        do {
++            let st = try rootMetadata()
++            guard UInt32(truncatingIfNeeded: st.st_dev) == state.rootDev else {
++                return .failure(ScanError.cannotOpen(rootPath, EXDEV))
++            }
++        } catch { return .failure(error) }
+@@ -322,5 +329,2 @@ final class DiskScanner {
+-            var st = stat()
+-            guard stat(path, &st) == 0 else { return }   // vanished: the parent's re-read drops it
+-            let dev = UInt32(truncatingIfNeeded: st.st_dev)
+-            // isMountPoint: verify the device before opening — the directory may have become a mount point.
+-            tasks.append(DirTask(node: node, path: path, dev: dev, entryHint: Int32(min(node.children.count, 1 << 30)),
++            // Workers check the current device and report inaccessible paths, even if stat fails.
++            tasks.append(DirTask(node: node, path: path, dev: state.rootDev, entryHint: Int32(min(node.children.count, 1 << 30)),
+@@ -338,0 +343,6 @@ final class DiskScanner {
++        // A child may have its own rescan task. Wait for all workers before detaching it.
++        for dir in staleListings {
++            releaseHardLinkClaims(in: dir)
++            FSNode.releaseTree(dir)
++        }
++        staleListings.removeAll()
+@@ -632,0 +643,4 @@ final class DiskScanner {
++            dir.size = 0
++            dir.allocated = 0
++            dir.fileCount = 0
++            dir.folderCount = 0
+@@ -645 +659 @@ final class DiskScanner {
+-        func markUnreadable() {
++        func markUnreadable(discardListing: Bool) {
+@@ -647,0 +662 @@ final class DiskScanner {
++                if discardListing, !dir.children.isEmpty { staleListings.append(dir) }
+@@ -656,2 +670,0 @@ final class DiskScanner {
+-            // Incremental rescan: a directory that cannot be read any more keeps its previous children; its
+-            // parent's re-read (this pass or the next) drops or re-flags it.
+@@ -660 +673 @@ final class DiskScanner {
+-                if errno == EACCES || errno == EPERM { markUnreadable() }
++                if errno != ENOENT && errno != ENOTDIR { markUnreadable(discardListing: true) }
+@@ -680 +693 @@ final class DiskScanner {
+-                markUnreadable()
++                markUnreadable(discardListing: true)
+@@ -714 +727 @@ final class DiskScanner {
+-                markUnreadable()
++                markUnreadable(discardListing: false)

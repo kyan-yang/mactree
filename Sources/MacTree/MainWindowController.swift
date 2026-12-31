@@ -25,6 +25,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
     private let firstScan = FirstScanView()
     private let workspace = NSView()
     private let scanNotice = NSStackView()
+    private let retry = NSButton(title: "Rescan", target: nil, action: nil)
     private let noticeText = makeLabel("")
 
     // Header — left panel
@@ -245,7 +246,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
 
         // --- Middle panel: Selection / Total / Used / Free
         let mid = PanelBox()
-        let l1 = makeLabel("Selection:"), l2 = makeLabel("Total Space:"), l3 = makeLabel("Space Used:"), l4 = makeLabel("Space Free:")
+        let l1 = makeLabel("Selection:"), l2 = makeLabel("Disk Capacity:"), l3 = makeLabel("Disk Used:"), l4 = makeLabel("Disk Free:")
         midLabels = [l1, l2, l3, l4]
         for v in [l1, l2, l3, l4, selectionValue, totalValue, usedValue, usedPercent, freeValue, freePercent] { mid.addSubview(v) }
         let rowY: [CGFloat] = [13, 32, 51, 70]   // row centres (WizTree: 19 px apart)
@@ -386,7 +387,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
         container.addSubview(tabStrip)   // on top: the active tab covers the content's top border
         contentBox.addSubview(switchView)
 
-        let retry = NSButton(title: "Rescan", target: self, action: #selector(rescanDisplayedResult))
+        retry.target = self
+        retry.action = #selector(rescanDisplayedResult)
         scanNotice.translatesAutoresizingMaskIntoConstraints = false
         scanNotice.spacing = 8
         scanNotice.alignment = .centerY
@@ -632,7 +634,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
     private func updateProgress() {
         scanStatusLabel.stringValue = model.scanStatusText
         progressBar.fraction = model.scanFraction
-        if model.isImporting { showWorkspace() }
+        if model.isImporting {
+            showWorkspace()
+        } else if model.root == nil && !model.isScanning && model.activeTab != .about && firstScan.isHidden {
+            showFirstScan(.ready)
+        }
         if !firstScan.isHidden { firstScan.updateProgress(model.scanStatusText) }
         if model.isScanning { updateStatusBar() }
     }
@@ -656,10 +662,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
         case .treeView:
             statusRight.stringValue = ""
             if let h = model.hoveredNode {
+                if h.isUnreadable {
+                    statusLeft.stringValue = "\(h.path)  Unreadable"
+                    return
+                }
                 statusLeft.stringValue = h.kind == .freeSpace ? "Free Space  \(Format.size(h.allocated))" : "\(h.path)  \(Format.size(h.allocated))"
             } else if model.isScanning {
                 let p = model.lastProgress
                 statusLeft.stringValue = "Scanning…  \(Format.count(p.files)) files, \(Format.count(p.folders)) folders"
+            } else if model.selectedNodes.contains(where: \.isUnreadable) {
+                statusLeft.stringValue = "Size and file counts are unavailable for unreadable folders."
             } else if !model.selectedNodes.isEmpty {
                 var files = 0; var size: Int64 = 0; var alloc: Int64 = 0
                 for s in model.selectedNodes {
@@ -805,6 +817,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
         if let result = model.scanResult {
             showWorkspace()
             refreshDriveList()
+            retry.isHidden = result.state == nil
             scanNotice.isHidden = !result.cancelled && result.errorCount == 0
             if result.cancelled {
                 noticeText.stringValue = "Scan cancelled. Results are incomplete."
@@ -821,7 +834,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
     }
 
     @objc private func rescanDisplayedResult() {
-        guard let result = model.scanResult else { return }
+        guard let result = model.scanResult, result.state != nil, !model.isImporting else { return }
         model.startScan(path: result.rootPath, forceFull: result.cancelled)
     }
 
@@ -1032,16 +1045,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
             return true
         case #selector(mtToggleFilterBar(_:)):
             menuItem.state = model.filterBarVisible ? .on : .off
-            return true
+            return model.root != nil
         case #selector(mtCancelScan(_:)):
             return model.isScanning
         case #selector(mtScan(_:)):
             menuItem.title = model.isScanning ? "Cancel Scan" : "Scan"
-            return true
+            return !model.isImporting
         case #selector(mtRescan(_:)), #selector(mtFullRescan(_:)):
-            return !model.isScanning && !model.isImporting
+            return model.scanResult?.state != nil && !model.isScanning && !model.isImporting
         case #selector(mtSelectFolder(_:)), #selector(mtImportCSV(_:)):
-            return !model.isScanning
+            return !model.isScanning && !model.isImporting
         case #selector(mtExportCSV(_:)), #selector(mtExportFileTypesCSV(_:)):
             return model.root != nil && !model.isScanning
         case #selector(mtExportTreemapImage(_:)):
