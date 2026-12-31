@@ -6,6 +6,25 @@ struct DiskAccessHintTests {
     private let screen = CGRect(x: 0, y: 40, width: 1024, height: 704)
     private let settings = CGRect(x: 112, y: 64, width: 800, height: 640)
 
+    @Test func hintSettlesAfterSettingsMovesAndLeavesForAuthentication() {
+        var anchor = HintAnchor()
+        let first = SettingsWindow(id: 42, frame: settings)
+        let restored = SettingsWindow(id: 42, frame: settings.offsetBy(dx: 0, dy: 72))
+        #expect(anchor.update(first, elapsed: .milliseconds(120)) == .hide)
+        #expect(anchor.update(first, elapsed: .milliseconds(240)) == .show)
+        #expect(anchor.update(restored, elapsed: .milliseconds(360)) == .hide)
+        #expect(anchor.update(restored, elapsed: .milliseconds(480)) == .show)
+        #expect(anchor.update(nil, elapsed: .milliseconds(600)) == .dismiss)
+    }
+
+    @Test func hintDoesNotFollowAnUnrelatedWindow() {
+        var anchor = HintAnchor()
+        let first = SettingsWindow(id: 10, frame: settings)
+        _ = anchor.update(first, elapsed: .milliseconds(120))
+        _ = anchor.update(first, elapsed: .milliseconds(240))
+        #expect(anchor.update(SettingsWindow(id: 11, frame: settings), elapsed: .seconds(1)) == .dismiss)
+    }
+
     @Test func compactGuideFitsBesideSettingsOnSmallDisplay() throws {
         let placement = try #require(HintPlacement(beside: settings, visibleFrames: [screen]))
         #expect(screen.contains(placement.frame))

@@ -34,7 +34,7 @@ struct HintPlacement: Equatable {
     }
 }
 
-struct SettingsWindow {
+struct SettingsWindow: Equatable {
     static let bundleID = "com.apple.systempreferences"
 
     let id: CGWindowID
@@ -62,11 +62,33 @@ struct SettingsWindow {
     }
 }
 
+/// Settings can move into its saved position after becoming visible. Only draw
+/// beside a settled frame, and never follow a different window or an auth sheet.
+struct HintAnchor {
+    enum Action { case wait, show, hide, dismiss }
+    private var previous: SettingsWindow?
+    private var attached: CGWindowID?
+
+    mutating func update(_ window: SettingsWindow?, elapsed: Duration) -> Action {
+        guard elapsed < .seconds(20) else { return .dismiss }
+        if let attached {
+            guard window?.id == attached else { return .dismiss }
+        } else if elapsed >= .seconds(5) {
+            return .dismiss
+        }
+        defer { previous = window }
+        guard let window else { return .wait }
+        guard window == previous else { return .hide }
+        attached = window.id
+        return .show
+    }
+}
+
 /// A drag source outside the system window. Never reads screen pixels or requires Accessibility.
 @MainActor
 final class DiskAccessHint {
-    private let deadline = ContinuousClock.now + .seconds(5)
-    private var target: SettingsWindow?
+    private let opened = ContinuousClock.now
+    private var anchor = HintAnchor()
     private var timer: Timer?
     private var dimmer: NSPanel?
     private var source: NSPanel?
@@ -83,30 +105,37 @@ final class DiskAccessHint {
     func dismiss() {
         timer?.invalidate()
         timer = nil
+        hide()
+    }
+
+    private func hide() {
         source?.orderOut(nil)
         dimmer?.orderOut(nil)
         source = nil
         dimmer = nil
     }
 
-    private func refresh() {
-        let screens = NSScreen.screens
+    private func settingsWindow(on screens: [NSScreen]) -> SettingsWindow? {
         guard let app = NSWorkspace.shared.frontmostApplication,
               app.bundleIdentifier == SettingsWindow.bundleID,
               let top = screens.first?.frame.maxY,
-              let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
-              let window = SettingsWindow.find(in: windows, owner: app.processIdentifier, primaryTop: top)
-        else {
-            if target != nil || ContinuousClock.now >= deadline { dismiss() }
-            return
+              let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+        else { return nil }
+        return SettingsWindow.find(in: windows, owner: app.processIdentifier, primaryTop: top)
+    }
+
+    private func refresh() {
+        let screens = NSScreen.screens
+        let current = settingsWindow(on: screens)
+        switch anchor.update(current, elapsed: opened.duration(to: .now)) {
+        case .dismiss: dismiss(); return
+        case .hide: hide(); return
+        case .wait: return
+        case .show: break
         }
-        if let target {
-            if window.id != target.id || window.frame != target.frame || ContinuousClock.now >= deadline + .seconds(15) { dismiss() }
-            return
-        }
+        guard source == nil, let window = current else { return }
         guard let placement = HintPlacement(beside: window.frame, visibleFrames: screens.map(\.visibleFrame)),
               let screen = screens.first(where: { $0.visibleFrame.contains(placement.frame) }) else { dismiss(); return }
-        target = window
         let mask = panel(at: screen.frame)
         mask.ignoresMouseEvents = true
         let effect = NSVisualEffectView(frame: NSRect(origin: .zero, size: screen.frame.size))
