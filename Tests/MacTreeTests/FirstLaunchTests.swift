@@ -2,6 +2,7 @@ import AppKit
 import Testing
 @testable import MacTree
 
+@Suite(.serialized)
 @MainActor
 struct FirstLaunchTests {
     @Test func setupOnlyOpensSettings() throws {
@@ -124,14 +125,33 @@ struct FirstLaunchTests {
         #expect(shortcuts == ["h", "w", "q"])
     }
 
-    @Test func authorizedStartupDoesNotAutomaticallyScanTheDisk() throws {
+    @Test func authorizedStartupShowsTheWorkspaceWithoutScanning() throws {
         _ = NSApplication.shared
         let controller = MainWindowController()
-        let content = try #require(controller.window?.contentView)
+        defer { controller.close() }
+        let window = try #require(controller.window)
+        let content = try #require(window.contentView)
+        window.setContentSize(NSSize(width: 900, height: 440))
         content.layoutSubtreeIfNeeded()
+
         let buttons = visibleButtons(in: content)
-        #expect(buttons.contains { $0.title == "Choose Folder…" && $0.isEnabled })
-        #expect(buttons.contains { $0.title == "Scan Disk" && $0.isEnabled })
+        let labels = visibleViews(in: content).compactMap { ($0 as? NSTextField)?.stringValue }
+        for text in ["Select:", "Total Space:", "Space Used:", "Space Free:", "Select a drive or folder and press Scan"] {
+            #expect(labels.contains(text))
+        }
+        let scans = buttons.filter { $0.title == "Scan" }
+        #expect(scans.count == 1)
+        let scan = try #require(scans.first)
+        #expect(scan.isEnabled)
+        #expect(content.bounds.contains(scan.convert(scan.bounds, to: content)))
+        let pickers = buttons.compactMap { $0 as? NSPopUpButton }
+        #expect(pickers.count == 1)
+        let picker = try #require(pickers.first)
+        #expect(picker.selectedItem?.representedObject as? String == "/")
+        #expect(picker.itemTitles.contains("Select Folder…"))
+        #expect(!controller.treeViewController.outlineView.isHiddenOrHasHiddenAncestor)
+        #expect(controller.fileTypesViewController.view.isHiddenOrHasHiddenAncestor == !controller.model.options.showFileTypes)
+        #expect(controller.treemapView.isHiddenOrHasHiddenAncestor == !controller.model.options.showTreemap)
         #expect(!controller.model.isScanning)
     }
 
@@ -152,42 +172,50 @@ struct FirstLaunchTests {
         }
     }
 
-    @Test func choicesStayVisibleAndHaveOneDefaultAtMinimumSize() throws {
+    @Test func returnInTheEmptyTreeScansAndFailureLeavesTheSameButtonReadyToRetry() async throws {
         _ = NSApplication.shared
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 440),
-                              styleMask: .titled, backing: .buffered, defer: false)
-        let view = FirstScanView(frame: window.contentView!.bounds)
-        window.contentView = view
-        let longName = String(repeating: "媒体 & Photos ", count: 12)
-        let volume = VolumeInfo(name: longName, path: "/", total: 2_000_000_000_000, free: 42)
-        let states: [FirstScanView.Step] = [.ready, .failed(EPERM), .failed(ENOENT), .scanning]
-        for step in states {
-            view.display(step, path: "/", volumes: [volume])
-            window.layoutIfNeeded()
-            let visible = visibleButtons(in: view)
-            let defaults = visible.filter { $0.keyEquivalent == "\r" }
-            if step == .scanning {
-                #expect(defaults.isEmpty)
-                #expect(visible.contains(view.cancel))
-                #expect(!visible.contains(view.scan))
-            } else {
-                #expect(defaults.count == 1)
-                #expect(defaults.first === view.scan)
-                #expect(visible.contains(view.folder))
-                #expect(visible.contains(view.scan))
-            }
-            let frames = visible.map { $0.convert($0.bounds, to: view) }
-            for (i, frame) in frames.enumerated() {
-                #expect(!frame.isEmpty)
-                #expect(view.bounds.contains(frame))
-                #expect(!frames.dropFirst(i + 1).contains { $0.intersects(frame) })
-            }
+        let model = AppModel.shared
+        let previousCheck = model.requireDiskAccess
+        let missing = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
+        model.selectedScanPath = missing
+        model.requireDiskAccess = { model.selectedScanPath == missing }
+        let controller = MainWindowController()
+        defer {
+            controller.close()
+            model.suspendForDiskAccess()
+            model.requireDiskAccess = previousCheck
         }
+        let window = try #require(controller.window)
+        let content = try #require(window.contentView)
+        let scan = try #require(visibleButtons(in: content).first { $0.title == "Scan" })
+        let outline = controller.treeViewController.outlineView
+        #expect(window.initialFirstResponder === outline)
+        #expect(window.makeFirstResponder(outline))
+
+        var finished = NotificationCenter.default.notifications(named: .scanDidFinish).makeAsyncIterator()
+        try #require(controller.handleReturnKey())
+        try #require(model.isScanning)
+        #expect(scan.title == "Cancel")
+        #expect(scan.keyEquivalent == "\u{1b}")
+        #expect(!outline.isHiddenOrHasHiddenAncestor)
+        _ = await finished.next()
+
+        #expect(!outline.isHiddenOrHasHiddenAncestor)
+        #expect(visibleButtons(in: content).contains(scan))
+        #expect(scan.title == "Scan")
+        #expect(scan.isEnabled)
+        #expect(scan.keyEquivalent.isEmpty)
+        #expect(visibleViews(in: content).contains { ($0 as? NSTextField)?.stringValue.hasPrefix("Scan failed") == true })
+        scan.performClick(nil)
+        #expect(model.scanner?.rootPath == missing)
+    }
+
+    private func visibleViews(in view: NSView) -> [NSView] {
+        if view.isHidden { return [] }
+        return [view] + view.subviews.flatMap { visibleViews(in: $0) }
     }
 
     private func visibleButtons(in view: NSView) -> [NSButton] {
-        if view.isHidden { return [] }
-        if let button = view as? NSButton { return [button] }
-        return view.subviews.flatMap { visibleButtons(in: $0) }
+        visibleViews(in: view).compactMap { $0 as? NSButton }
     }
 }
