@@ -5,7 +5,6 @@ final class DiskAccessWindowController: NSWindowController {
     private let button = NSButton(title: "Open System Settings…", target: nil, action: nil)
     private let canDrag = DiskAccess.supportsDrag && Bundle.main.bundleURL.pathExtension == "app"
     private let openURL: (URL) -> Bool
-    private var openedSettings = false
     private var hint: DiskAccessHint?
 
     init(access: DiskAccess, openURL: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) }) {
@@ -67,12 +66,10 @@ final class DiskAccessWindowController: NSWindowController {
         window?.hidesOnDeactivate = false
         if access == .unverified {
             message.stringValue = "MacTree couldn’t verify access. Check that it’s on in System Settings, then reopen MacTree."
-        } else if !DiskAccess.supportsDrag {
-            message.stringValue = "Turn on MacTree, or click + to add it.\nAccess to individual folders isn’t enough."
-        } else if openedSettings {
-            message.stringValue = "Turn on MacTree in Full Disk Access.\nIf it’s already on, quit and reopen MacTree."
+        } else if canDrag {
+            message.stringValue = "In System Settings, drag MacTree into the Full Disk Access list."
         } else {
-            message.stringValue = "Turn on MacTree to measure protected folders.\nIf it’s missing from the list, use + to add it."
+            message.stringValue = "Enable Full Disk Access for MacTree in System Settings."
         }
     }
 
@@ -83,7 +80,6 @@ final class DiskAccessWindowController: NSWindowController {
             message.stringValue = "Open System Settings › Privacy & Security › Full Disk Access and turn on MacTree."
             return
         }
-        openedSettings = true
         if canDrag {
             hint?.dismiss()
             hint = DiskAccessHint()

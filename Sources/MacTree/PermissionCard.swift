@@ -5,16 +5,15 @@ import QuartzCore
 final class PermissionCard: NSView {
     var onDismiss: (() -> Void)?
     var onDrag: ((Bool) -> Void)?
-    private(set) var steps: [CALayer] = []
-    private let row = AppDragRow(frame: NSRect(x: 39, y: 74, width: 242, height: 48))
-    private let close = NSButton(frame: NSRect(x: 288, y: 66, width: 26, height: 26))
+    private let row = AppDragRow(frame: NSRect(x: 39, y: 58, width: 242, height: 48))
+    private let close = NSButton(frame: NSRect(x: 288, y: 50, width: 26, height: 26))
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         appearance = NSAppearance(named: .darkAqua)
         wantsLayer = true
 
-        let base = NSVisualEffectView(frame: CGRect(x: 0, y: 0, width: 320, height: 98))
+        let base = NSVisualEffectView(frame: CGRect(x: 0, y: 0, width: 320, height: 82))
         base.material = .hudWindow
         base.blendingMode = .behindWindow
         base.state = .active
@@ -36,10 +35,10 @@ final class PermissionCard: NSView {
         let title = NSTextField(labelWithString: "Drag this into the list above")
         title.font = .systemFont(ofSize: 14, weight: .semibold)
         title.textColor = .white
-        let caption = NSTextField(labelWithString: "Or turn on MacTree if it’s already listed")
+        let caption = NSTextField(labelWithString: "Give MacTree access to scan your disk")
         caption.font = .systemFont(ofSize: 12.5, weight: .medium)
         caption.textColor = NSColor.white.withAlphaComponent(0.80)
-        for (field, y) in [(title, 44), (caption, 25)] {
+        for (field, y) in [(title, 30), (caption, 11)] {
             field.alignment = .center
             field.frame = NSRect(x: 10, y: y, width: 300, height: 20)
             addSubview(field)
@@ -57,21 +56,6 @@ final class PermissionCard: NSView {
         row.onDrag = { [weak self] active in self?.onDrag?(active) }
         row.onDrop = { [weak self] in self?.onDismiss?() }
         addSubview(row)
-        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            let indicators = NSView(frame: NSRect(x: 151, y: 9, width: 18, height: 6))
-            indicators.wantsLayer = true
-            indicators.setAccessibilityElement(false)
-            addSubview(indicators)
-            steps = [0, 12].map { x in
-                let dot = CALayer()
-                dot.frame = CGRect(x: x, y: 0, width: 6, height: 6)
-                dot.cornerRadius = 3
-                dot.backgroundColor = NSColor.white.cgColor
-                dot.opacity = x == 0 ? 0.83 : 0.35
-                indicators.layer?.addSublayer(dot)
-                return dot
-            }
-        }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -115,7 +99,7 @@ private final class AppDragRow: NSView, NSDraggingSource {
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
         setAccessibilityLabel("MacTree")
-        setAccessibilityHelp("Drag MacTree into Full Disk Access, or turn it on in System Settings.")
+        setAccessibilityHelp("Drag MacTree into the Full Disk Access list above.")
     }
 
     required init?(coder: NSCoder) { fatalError() }

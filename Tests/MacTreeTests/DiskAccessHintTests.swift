@@ -8,16 +8,27 @@ struct DiskAccessHintTests {
 
     @Test @MainActor func iconTitleAndGripStartTheSameDrag() throws {
         _ = NSApplication.shared
-        let card = PermissionCard(frame: NSRect(x: 0, y: 0, width: 320, height: 122))
-        let icon = try #require(card.hitTest(CGPoint(x: 62, y: 99)))
+        let card = PermissionCard(frame: NSRect(origin: .zero, size: HintPlacement.cardSize))
+        let icon = try #require(card.hitTest(CGPoint(x: 62, y: 82)))
         #expect(icon is NSDraggingSource)
-        #expect(card.hitTest(CGPoint(x: 105, y: 99)) === icon)
-        #expect(card.hitTest(CGPoint(x: 260, y: 99)) === icon)
-        let close = try #require(card.hitTest(CGPoint(x: 300, y: 79)) as? NSButton)
+        #expect(card.hitTest(CGPoint(x: 105, y: 82)) === icon)
+        #expect(card.hitTest(CGPoint(x: 260, y: 82)) === icon)
+        let close = try #require(card.hitTest(CGPoint(x: 300, y: 63)) as? NSButton)
         var dismissed = false
         card.onDismiss = { dismissed = true }
         close.performClick(nil)
         #expect(dismissed)
+    }
+
+    @Test @MainActor func guideShowsOnlyOneInstructionAndTheReasonForAccess() {
+        _ = NSApplication.shared
+        let card = PermissionCard(frame: NSRect(origin: .zero, size: HintPlacement.cardSize))
+        let lines = card.subviews.compactMap { $0 as? NSTextField }
+        #expect(lines.map(\.stringValue) == ["Drag this into the list above", "Give MacTree access to scan your disk"])
+        for line in lines {
+            #expect(line.intrinsicContentSize.width <= line.bounds.width)
+            #expect(card.bounds.contains(line.frame))
+        }
     }
 
     @Test func hintSettlesAfterSettingsMovesAndLeavesForAuthentication() {

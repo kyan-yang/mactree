@@ -10,7 +10,6 @@ final class PermissionDemo: NSView {
     private let outline = CALayer()
     private let origin: CGPoint
     private let drop: CGPoint
-    private var steps: [CALayer] = []
     private let duration: CFTimeInterval = 3.2
 
     init(screen: NSScreen, settings: CGRect, placement: HintPlacement) {
@@ -90,8 +89,8 @@ final class PermissionDemo: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func demonstrate(steps: [CALayer]) {
-        self.steps = steps
+    func demonstrate() {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
         let start = CACurrentMediaTime() + 0.4
         let lift = CGPoint(x: origin.x, y: origin.y + 15)
         let settle = CGPoint(x: drop.x, y: drop.y + 4)
@@ -101,16 +100,11 @@ final class PermissionDemo: NSView {
         animate(example, "transform.scale", [0.94, 1.04, 1, 1, 0.95, 0.95], [0, 0.11, 0.49, 0.72, 0.81, 1], start)
         animate(toggle, "opacity", [0, 0, 1, 1], [0, 0.51, 0.57, 1], start)
         animate(thumb, "position.x", [8.5, 8.5, 19.5, 19.5], [0, 0.51, 0.57, 1], start)
-        for (index, dot) in steps.enumerated() {
-            let a = index == 0 ? 0.83 : 0.35
-            let b = index == 0 ? 0.35 : 0.83
-            animate(dot, "opacity", [a, a, b, b, a, a], [0, 0.45, 0.51, 0.76, 0.82, 1], start)
-        }
     }
 
     func setDragging(_ active: Bool) {
         example.isHidden = active
-        if !active, !steps.isEmpty { demonstrate(steps: steps) }
+        if !active { demonstrate() }
     }
 
     private func animate(_ target: CALayer, _ key: String, _ values: [Any], _ times: [NSNumber], _ start: CFTimeInterval) {

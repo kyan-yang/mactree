@@ -3,6 +3,7 @@ import QuartzCore
 
 /// Screen coordinates in points. The list estimate is a visual hint only.
 struct HintPlacement {
+    static let cardSize = CGSize(width: 320, height: 106)
     let frame: CGRect
     let list: CGRect
 
@@ -15,8 +16,8 @@ struct HintPlacement {
         let left = settings.minX + sidebar + 10
         let right = settings.maxX - 18
         let center = round((left + right) / 2)
-        let y = max(settings.minY - 138, visible.minY + 12)
-        let card = CGRect(x: center - 160, y: y, width: 320, height: 122)
+        let y = max(settings.minY - 16 - Self.cardSize.height, visible.minY + 12)
+        let card = CGRect(origin: CGPoint(x: center - Self.cardSize.width / 2, y: y), size: Self.cardSize)
         guard visible.contains(card), card.minX >= left + 38, card.maxX <= right - 46 else { return nil }
 
         let upper = min(settings.maxY - 118, visible.maxY - 12)
@@ -158,7 +159,7 @@ final class DiskAccessHint {
                 illustration.animator().alphaValue = 1
                 handle.animator().alphaValue = 1
             }
-            canvas.demonstrate(steps: card.steps)
+            canvas.demonstrate()
         }
     }
 
