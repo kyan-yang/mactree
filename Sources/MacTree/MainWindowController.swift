@@ -446,7 +446,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
         let nc = NotificationCenter.default
         observers.append(nc.addObserver(forName: .scanDidStart, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
-            if self.model.activeTab == .about { self.model.activeTab = .treeView }
             self.refreshDriveList()
             self.updateHeader()
             self.updateStatusBar()
@@ -456,7 +455,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
         observers.append(nc.addObserver(forName: .scanDidFinish, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
             self.refreshDriveList()
-            if self.model.activeTab == .treeView { self.window?.makeFirstResponder(self.treeViewController.outlineView) }
             self.updateHeader()
             self.updateStatusBar()
             self.updateTreemapLabel()
