@@ -12,7 +12,7 @@ final class MacTreeWindow: NSWindow {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if (event.keyCode == 36 || event.keyCode == 76), event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
             if firstResponder is NSTextView || firstResponder is NSTextField { return super.performKeyEquivalent(with: event) }
-            if let wc = windowController as? MainWindowController, wc.handleReturnKey() { return true }
+            if isKeyWindow, let wc = windowController as? MainWindowController, wc.handleReturnKey() { return true }
         }
         return super.performKeyEquivalent(with: event)
     }
@@ -444,11 +444,19 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
     private func observe() {
         let nc = NotificationCenter.default
         observers.append(nc.addObserver(forName: .scanDidStart, object: nil, queue: .main) { [weak self] _ in
-            self?.refreshDriveList(); self?.updateHeader(); self?.updateStatusBar(); self?.updateTreemapLabel()
+            guard let self else { return }
+            self.refreshDriveList()
+            self.updateHeader()
+            self.updateStatusBar()
+            self.updateTreemapLabel()
         })
         observers.append(nc.addObserver(forName: .scanProgress, object: nil, queue: .main) { [weak self] _ in self?.updateProgress() })
         observers.append(nc.addObserver(forName: .scanDidFinish, object: nil, queue: .main) { [weak self] _ in
-            self?.updateHeader(); self?.updateStatusBar(); self?.updateTreemapLabel()
+            guard let self else { return }
+            self.refreshDriveList()
+            self.updateHeader()
+            self.updateStatusBar()
+            self.updateTreemapLabel()
         })
         observers.append(nc.addObserver(forName: .selectionDidChange, object: nil, queue: .main) { [weak self] _ in self?.updateHeader(); self?.updateStatusBar() })
         observers.append(nc.addObserver(forName: .hoverDidChange, object: nil, queue: .main) { [weak self] _ in self?.updateStatusBar() })
@@ -458,9 +466,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
         observers.append(nc.addObserver(forName: .activeTabDidChange, object: nil, queue: .main) { [weak self] _ in self?.syncActiveTab() })
         observers.append(nc.addObserver(forName: .treeDidChange, object: nil, queue: .main) { [weak self] _ in self?.updateHeader(); self?.updateStatusBar() })
         observers.append(nc.addObserver(forName: .fileViewStatusDidChange, object: nil, queue: .main) { [weak self] _ in self?.updateStatusBar() })
-        let ws = NSWorkspace.shared.notificationCenter
-        observers.append(ws.addObserver(forName: NSWorkspace.didMountNotification, object: nil, queue: .main) { [weak self] _ in self?.refreshDriveList() })
-        observers.append(ws.addObserver(forName: NSWorkspace.didUnmountNotification, object: nil, queue: .main) { [weak self] _ in self?.refreshDriveList() })
+        observers.append(nc.addObserver(forName: .volumesDidChange, object: nil, queue: .main) { [weak self] note in
+            guard let self, note.object as? AppModel === self.model else { return }
+            self.refreshDriveList()
+            self.updateHeader()
+        })
     }
 
     /// Ctrl+wheel over the grids changes the font size (WizTree). The treemap keeps ctrl+wheel for zooming.
@@ -484,7 +494,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
     private var customFolderPath: String?
 
     private func refreshDriveList() {
-        model.refreshVolumes()
         let current = model.selectedScanPath
         if !model.volumes.contains(where: { $0.path == current }) && current != "<select-folder>" { customFolderPath = current }
         drivePopup.removeAllItems()
@@ -544,9 +553,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
 
     private func updateHeader() {
         window?.title = model.windowTitle
-        scanStatusLabel.stringValue = model.scanStatusText
-        progressBar.fraction = model.scanFraction
+        updateProgress()
         scanButton.title = model.isScanning ? "Cancel" : "Scan"
+        scanButton.keyEquivalent = model.isScanning ? "\u{1b}" : ""
         let v: VolumeInfo
         let isVolume: Bool
         let path: String
@@ -570,8 +579,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
     }
 
     private func updateProgress() {
-        scanStatusLabel.stringValue = model.scanStatusText
+        let status = model.scanStatusText
+        if case .cannotOpen(_, let code) = model.scanFailure {
+            scanStatusLabel.stringValue = "Scan failed: \(String(cString: strerror(code)))"
+        } else if let result = model.scanResult, result.errorCount > 0 {
+            scanStatusLabel.stringValue = "\(Format.count(result.errorCount)) unreadable · \(status)"
+        } else {
+            scanStatusLabel.stringValue = status
+        }
+        scanStatusLabel.toolTip = status
         progressBar.fraction = model.scanFraction
+        scanButton.isEnabled = !model.isImporting
         if model.isScanning { updateStatusBar() }
     }
 
@@ -594,10 +612,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
         case .treeView:
             statusRight.stringValue = ""
             if let h = model.hoveredNode {
+                if h.isUnreadable {
+                    statusLeft.stringValue = "\(h.path)  Unreadable"
+                    return
+                }
                 statusLeft.stringValue = h.kind == .freeSpace ? "Free Space  \(Format.size(h.allocated))" : "\(h.path)  \(Format.size(h.allocated))"
             } else if model.isScanning {
                 let p = model.lastProgress
                 statusLeft.stringValue = "Scanning…  \(Format.count(p.files)) files, \(Format.count(p.folders)) folders"
+            } else if model.selectedNodes.contains(where: \.isUnreadable) {
+                statusLeft.stringValue = "Size and file counts are unavailable for unreadable folders."
             } else if !model.selectedNodes.isEmpty {
                 var files = 0; var size: Int64 = 0; var alloc: Int64 = 0
                 for s in model.selectedNodes {
@@ -697,9 +721,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
 
     /// Return pressed outside a text field: starts (or cancels) the scan like WizTree's default button.
     func handleReturnKey() -> Bool {
-        guard let w = window, w.isKeyWindow else { return false }
-        if let fr = w.firstResponder as? NSView, fr.isDescendant(of: treeViewController.outlineView) || fr.isDescendant(of: fileViewController.tableView) || fr.isDescendant(of: fileTypesViewController.tableView) {
-            return false   // Return in a grid is left to the grid (open / expand)
+        guard let w = window, w.attachedSheet == nil, !model.isImporting else { return false }
+        if model.root != nil, let fr = w.firstResponder as? NSView,
+           fr.isDescendant(of: treeViewController.outlineView) || fr.isDescendant(of: fileViewController.tableView) || fr.isDescendant(of: fileTypesViewController.tableView) {
+            return false   // A populated grid handles Return to open or expand its selection.
         }
         scanButton.performClick(nil)
         return true
@@ -930,11 +955,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
             return model.isScanning
         case #selector(mtScan(_:)):
             menuItem.title = model.isScanning ? "Cancel Scan" : "Scan"
-            return true
-        case #selector(mtRescan(_:)):
-            return !model.isScanning
+            return !model.isImporting
+        case #selector(mtRescan(_:)), #selector(mtFullRescan(_:)):
+            return (model.scanResult?.state != nil || model.scanFailure != nil) && !model.isScanning && !model.isImporting
         case #selector(mtSelectFolder(_:)), #selector(mtImportCSV(_:)):
-            return !model.isScanning
+            return !model.isScanning && !model.isImporting
         case #selector(mtExportCSV(_:)), #selector(mtExportFileTypesCSV(_:)):
             return model.root != nil && !model.isScanning
         case #selector(mtExportTreemapImage(_:)):

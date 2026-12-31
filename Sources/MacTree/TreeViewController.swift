@@ -324,6 +324,7 @@ final class TreeViewController: NSViewController, NSOutlineViewDataSource, NSOut
 
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let node = item as? FSNode, let col = tableColumn, let id = ColumnID(rawValue: col.identifier.rawValue) else { return nil }
+        if node.isUnreadable, let cell = GridTextCell.unreadable(in: outlineView, column: col) { return cell }
         switch id {
         case .name:
             let cell = (outlineView.makeView(withIdentifier: col.identifier, owner: nil) as? GridIconTextCell) ?? GridIconTextCell(frame: .zero)

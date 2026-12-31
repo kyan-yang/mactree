@@ -95,6 +95,7 @@ enum MainTab: Int { case treeView = 0, fileView = 1, about = 2 }
 /// Central application state shared by every view. All access happens on the main thread.
 final class AppModel {
     static let shared = AppModel()
+    var requireDiskAccess: () -> Bool = { false }
 
     private(set) var scanResult: ScanResult?
     private(set) var scanner: DiskScanner?
@@ -106,6 +107,7 @@ final class AppModel {
     /// 0…1 progress of the running scan, 1 when finished.
     private(set) var scanFraction: Double = 0
     var isScanning: Bool { scanner != nil || cacheLoader != nil }
+    private(set) var scanFailure: ScanError?
 
     /// Volumes shown in the "Select:" dropdown.
     private(set) var volumes: [VolumeInfo] = Volumes.mounted()
@@ -194,7 +196,6 @@ final class AppModel {
 
     /// Debug hooks (environment variables), used by the automated UI checks:
     ///   MACTREE_DEBUG_IMPORT_CSV=<file>   import that CSV right after launch
-    ///   MACTREE_DEBUG_NO_FDA=1            pretend Full Disk Access is missing (exercise the status text / alert)
     private func installDebugHooks() {
         let env = ProcessInfo.processInfo.environment
         if let file = env["MACTREE_DEBUG_IMPORT_CSV"], !file.isEmpty {
@@ -203,7 +204,6 @@ final class AppModel {
             }
         }
     }
-    private var debugForceNoFDA: Bool { ProcessInfo.processInfo.environment["MACTREE_DEBUG_NO_FDA"] == "1" }
 
     // MARK: - Scanning
     //
@@ -224,17 +224,15 @@ final class AppModel {
 
     var root: FSNode? { scanResult?.root }
 
-    func refreshVolumes() {
-        volumes = Volumes.mounted()
-    }
-
     /// Watches the scanned tree for changes (FSEvents) so that a rescan only re-reads the changed folders.
     private(set) var changeTracker: ChangeTracker?
 
     /// Scan (⌘R): the cheapest way to a current tree of `path` (see the overview above). `forceFull` walks
     /// everything again (Full Rescan).
     func startScan(path: String, forceFull: Bool = false) {
+        guard requireDiskAccess(), !path.isEmpty else { return }
         let rootPath = DiskScanner(rootPath: path).rootPath
+        scanFailure = nil
         if !forceFull && !isScanning && !isImporting {
             if let res = scanResult, let tracker = trackerForIncrementalRescan(of: res, rootPath: rootPath) {
                 rescanIncrementally(res, tracker: tracker)
@@ -258,12 +256,30 @@ final class AppModel {
         cacheLoader?.cancel()
     }
 
+    func suspendForDiskAccess() {
+        requireDiskAccess = { false }
+        cancelScan()
+        scanner = nil
+        cacheLoader = nil
+        progressTimer?.invalidate()
+        progressTimer = nil
+        changeTracker?.stop()
+        changeTracker = nil
+        csvImport = nil
+        discardCurrentTree()
+        scanFraction = 0
+        scanFailure = nil
+        scanStatusText = "Select a drive or folder and press Scan"
+        selectedScanPath = "/"
+        activeTab = .treeView
+    }
+
     /// Launch: shows the last cached scan the way it was saved, without re-reading anything. What changed
     /// since (while MacTree was closed) is marked by the change marker from the FSEvents journal; Rescan then
     /// re-reads only the changed folders. Returns false when there is nothing usable to restore.
     @discardableResult
     func restoreLastScan() -> Bool {
-        guard !isScanning, !isImporting, scanResult == nil,
+        guard requireDiskAccess(), !isScanning, !isImporting, scanResult == nil,
               let path = UserDefaults.standard.string(forKey: AppModel.lastScanPathKey),
               let header = usableCacheHeader(rootPath: path) else { return false }
         startCachedScan(path: path, header: header, restoreOnly: true)
@@ -312,14 +328,7 @@ final class AppModel {
         return header
     }
 
-    /// Cancellation token of a cache load in progress.
-    final class CacheLoadToken {
-        private let lock = UnfairLock()
-        private var _cancelled = false
-        var isCancelled: Bool { lock.withLock { _cancelled } }
-        func cancel() { lock.withLock { _cancelled = true } }
-    }
-    private(set) var cacheLoader: CacheLoadToken?
+    private(set) var cacheLoader: CancelFlag?
     private var cacheWriter: ScanCache.WriteJob?
 
     /// Stops a cache write in progress (call before mutating the tree).
@@ -348,7 +357,7 @@ final class AppModel {
     private func startCachedScan(path: String, header: ScanCache.Header, restoreOnly: Bool = false) {
         cancelScan()
         cancelCacheWrite()
-        isImporting = false
+        csvImport = nil
         selectedScanPath = path
         discardCurrentTree()
         changeTracker?.stop()
@@ -356,7 +365,7 @@ final class AppModel {
         let tracker = ChangeTracker(rootPath: path, extraPaths: path == "/" ? AppModel.containerVolumeMountPoints() : [],
                                     sinceWhen: header.eventId)
         changeTracker = tracker
-        let token = CacheLoadToken()
+        let token = CancelFlag()
         cacheLoader = token
         scanFraction = 0
         scanStatusText = restoreOnly ? "Restoring last scan…" : "Loading previous scan…"
@@ -379,21 +388,24 @@ final class AppModel {
         thread.start()
     }
 
-    private func cacheDidLoad(_ r: Result<(ScanResult, ScanCache.Header), Error>, token: CacheLoadToken, tracker: ChangeTracker,
+    private func cacheDidLoad(_ r: Result<(ScanResult, ScanCache.Header), Error>, token: CancelFlag, tracker: ChangeTracker,
                               path: String, loadTime: TimeInterval, restoreOnly: Bool) {
         guard cacheLoader === token else {
             if case .success(let (res, _)) = r { AppModel.releaseInBackground(res) }
             return
         }
         cacheLoader = nil
+        if token.isCancelled {
+            if case .success(let (res, _)) = r { AppModel.releaseInBackground(res) }
+            changeTracker?.stop()
+            changeTracker = nil
+            scanStatusText = "Scan cancelled"
+            scanFraction = 0
+            NotificationCenter.default.post(name: .scanDidFinish, object: self)
+            return
+        }
         switch r {
         case .failure(let e):
-            if token.isCancelled {
-                scanStatusText = "Scan cancelled"
-                scanFraction = 0
-                NotificationCenter.default.post(name: .scanDidFinish, object: self)
-                return
-            }
             if ProcessInfo.processInfo.environment["MACTREE_DEBUG_SCAN"] == "1" {
                 FileHandle.standardError.write("cache load failed: \(e.localizedDescription)\n".data(using: .utf8)!)
             }
@@ -453,8 +465,9 @@ final class AppModel {
     private func startFullScan(path: String) {
         cancelScan()
         cancelCacheWrite()
-        isImporting = false
+        csvImport = nil
         selectedScanPath = path
+        lastProgress = ScanProgress()
         let scanner = DiskScanner(rootPath: path)
         self.scanner = scanner
         discardCurrentTree()
@@ -487,6 +500,7 @@ final class AppModel {
             switch result {
             case .failure(let error):
                 self.changeTracker?.stop(); self.changeTracker = nil
+                self.scanFailure = error as? ScanError
                 self.scanStatusText = "Scan failed: \(error.localizedDescription)"
                 self.scanFraction = 0
                 NotificationCenter.default.post(name: .scanDidFinish, object: self)
@@ -494,25 +508,17 @@ final class AppModel {
                 self.installResult(res)
                 self.scanFraction = 1
                 if !res.cancelled { self.startChangeMarker(sinceEventId: nil) }
-                let fdaMissing = res.errorCount > 0 && self.isFullDiskAccessRelevant(path: res.rootPath) && self.fullDiskAccessLikelyMissing
                 if res.cancelled {
                     self.changeTracker?.stop(); self.changeTracker = nil   // partial tree: the next scan is a full one
                     self.scanStatusText = "Scan cancelled after \(Format.seconds(res.duration))"
                 } else if res.errorCount > 0 {
-                    let n = Format.count(res.errorCount)
-                    // keep it short: the status label is only ~330 px wide
-                    self.scanStatusText = fdaMissing
-                        ? "Scan complete in \(String(format: "%.2f", res.duration)) s (no Full Disk Access: \(n) unreadable)"
-                        : "Scan complete in \(Format.seconds(res.duration)) (\(n) unreadable)"
+                    self.scanStatusText = "Scan finished in \(Format.seconds(res.duration))"
                 } else {
                     self.scanStatusText = "Scan complete in \(Format.seconds(res.duration))"
                 }
                 if !res.cancelled, let tracker = self.changeTracker { self.scheduleCacheWrite(res, eventId: tracker.startEventId) }
                 NotificationCenter.default.post(name: .scanDidFinish, object: self)
                 NotificationCenter.default.post(name: .selectionDidChange, object: self)
-                if fdaMissing && !res.cancelled {
-                    self.offerFullDiskAccessIfNeeded(unreadableFolders: res.errorCount)
-                }
             }
         }
     }
@@ -523,13 +529,14 @@ final class AppModel {
     private func startIncrementalScan(previous: ScanResult, tracker: ChangeTracker, changes: (dirty: [String], recursive: [String], eventId: UInt64),
                                       cacheLoadTime: TimeInterval? = nil) {
         cancelCacheWrite()
-        isImporting = false
+        csvImport = nil
         selectedScanPath = previous.rootPath
         let scanner = DiskScanner(rootPath: previous.rootPath, extensions: previous.extensions)
         self.scanner = scanner
         // The workers patch the tree in place: detach it from the views without releasing it.
         discardCurrentTree(release: false)
         scanFraction = 0
+        lastProgress = ScanProgress()
         let changed = changes.dirty.count + changes.recursive.count
         scanStatusText = changed == 0 ? "Rescanning…" : "Rescanning \(Format.count(changed)) changed folders…"
         NotificationCenter.default.post(name: .scanDidStart, object: self)
@@ -566,13 +573,12 @@ final class AppModel {
                 } else {
                     let what = res.rescannedFolders == 0 ? "no changes"
                         : "\(Format.count(res.rescannedFolders)) folder\(res.rescannedFolders == 1 ? "" : "s") re-read"
-                    let unreadable = res.errorCount > 0 ? ", \(Format.count(res.errorCount)) unreadable" : ""
                     if let load = cacheLoadTime {
                         // keep it short: the status label is only ~330 px wide
                         let folders = res.rescannedFolders == 0 ? "no changes" : "\(Format.count(res.rescannedFolders)) folder\(res.rescannedFolders == 1 ? "" : "s")"
                         self.scanStatusText = "Scan complete in \(String(format: "%.2f", load + res.duration)) s (from cache, \(folders))"
                     } else {
-                        self.scanStatusText = "Rescan complete in \(Format.seconds(res.duration)) (\(what)\(unreadable))"
+                        self.scanStatusText = "Rescan complete in \(Format.seconds(res.duration)) (\(what))"
                     }
                     self.scheduleCacheWrite(res, eventId: changes.eventId)
                 }
@@ -613,8 +619,10 @@ final class AppModel {
 
     // MARK: - Import (CSV) / external trees
 
-    /// True while a CSV import is being parsed in the background.
-    private(set) var isImporting = false
+    private var csvImport: CancelFlag? {
+        didSet { oldValue?.cancel() }
+    }
+    var isImporting: Bool { csvImport != nil }
 
     private var exportingRoots: [ObjectIdentifier: Int] = [:]
     private var deferredReleases: [ObjectIdentifier: ScanResult] = [:]
@@ -638,16 +646,19 @@ final class AppModel {
 
     /// Puts the model into the "loading" state for a CSV import while keeping the current scan intact
     /// until the new CSV parses cleanly.
-    func beginImport(name: String) {
-        cancelScan()
-        isImporting = true
+    func beginImport(name: String) -> CancelFlag? {
+        guard requireDiskAccess(), !isScanning, !isImporting else { return nil }
+        let token = CancelFlag()
+        csvImport = token
+        scanFailure = nil
         scanFraction = 0
         scanStatusText = "Importing \(name)…"
         NotificationCenter.default.post(name: .scanProgress, object: self)
+        return token
     }
 
     func failImport(message: String) {
-        isImporting = false
+        csvImport = nil
         scanStatusText = message
         scanFraction = 0
         NotificationCenter.default.post(name: .scanProgress, object: self)
@@ -666,7 +677,7 @@ final class AppModel {
             AppModel.releaseInBackground(result)
             return
         }
-        isImporting = false
+        csvImport = nil
         changeTracker?.stop(); changeTracker = nil
         installResult(result)
         selectedScanPath = result.rootPath
@@ -727,87 +738,6 @@ final class AppModel {
         hoveredNode = nil
         treemapZoomRoot = nil
         selectedExtIndex = -1
-    }
-
-    // MARK: - Full Disk Access
-
-    /// Heuristic: without Full Disk Access, macOS refuses to list protected folders in the user's Library
-    /// (Mail, Safari, Messages, Cookies …) with EPERM even for the owner. Cheap (a few opendir calls).
-    var fullDiskAccessLikelyMissing: Bool {
-        if debugForceNoFDA { return true }
-        let home = NSHomeDirectory()
-        var sawProtected = false
-        let candidates = [
-            home + "/Library/Mail",
-            home + "/Library/Safari",
-            home + "/Library/Messages",
-            home + "/Library/Cookies",
-            home + "/Library/Application Support/com.apple.TCC",
-            "/Library/Application Support/com.apple.TCC",
-        ]
-        for path in candidates {
-            var st = stat()
-            guard stat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR else { continue }
-            sawProtected = true
-            if let d = opendir(path) { closedir(d); return false }   // readable → we have FDA
-            if errno != EPERM && errno != EACCES { return false }
-        }
-        return sawProtected
-    }
-
-    /// Opens System Settings ▸ Privacy & Security ▸ Full Disk Access.
-    func openFullDiskAccessSettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
-            NSWorkspace.shared.open(url)
-        }
-    }
-
-    static let suppressFullDiskAccessAlertKey = "mactree.suppressFullDiskAccessAlert"
-    private var fullDiskAccessAlertShown = false
-
-    /// Scans of the start-up disk or of the home folder are the ones that hit the protected folders.
-    private func isFullDiskAccessRelevant(path: String) -> Bool {
-        if debugForceNoFDA { return true }
-        let home = NSHomeDirectory()
-        if path == "/" || path == home || path == "/Users" || path == "/System/Volumes/Data" { return true }
-        return home.hasPrefix(path + "/") || path.hasPrefix(home + "/Library")
-    }
-
-    /// Shows the floating Full Disk Access helper once at launch when FDA is missing so users can
-    /// open System Settings and drop MacTree directly onto the list (no scrolling, no per-folder prompts).
-    func offerFullDiskAccessAtLaunch(window: NSWindow?) {
-        guard fullDiskAccessLikelyMissing,
-              !fullDiskAccessAlertShown,
-              !UserDefaults.standard.bool(forKey: AppModel.suppressFullDiskAccessAlertKey) else { return }
-        fullDiskAccessAlertShown = true
-        FullDiskAccessPanel.showIfNeeded(relativeTo: window)
-    }
-
-    /// One-time (per launch, and never again once "don't show again" was ticked) explanation of why some
-    /// folders could not be read, with a shortcut to the Full Disk Access settings pane.
-    func offerFullDiskAccessIfNeeded(unreadableFolders: Int) {
-        guard !fullDiskAccessAlertShown, !UserDefaults.standard.bool(forKey: AppModel.suppressFullDiskAccessAlertKey) else { return }
-        fullDiskAccessAlertShown = true
-        let alert = NSAlert()
-        alert.messageText = "Some folders could not be read"
-        alert.informativeText = "\(Format.count(unreadableFolders)) folders could not be scanned because MacTree does not have Full Disk Access. macOS protects folders such as Mail, Messages, Safari and Time Machine backups.\n\nTo scan everything, open System Settings ▸ Privacy & Security ▸ Full Disk Access, add MacTree and enable it, then restart MacTree and rescan (F5)."
-        alert.alertStyle = .informational
-        alert.addButton(withTitle: "Open System Settings")
-        alert.addButton(withTitle: "Later")
-        alert.showsSuppressionButton = true
-        alert.suppressionButton?.title = "Don't show this again"
-        let handle: (NSApplication.ModalResponse) -> Void = { [weak self] response in
-            if alert.suppressionButton?.state == .on {
-                UserDefaults.standard.set(true, forKey: AppModel.suppressFullDiskAccessAlertKey)
-            }
-            if response == .alertFirstButtonReturn { self?.openFullDiskAccessSettings() }
-        }
-        if debugForceNoFDA { FileHandle.standardError.write("MacTree: Full Disk Access alert shown (\(unreadableFolders) unreadable folders)\n".data(using: .utf8)!) }
-        if let window = NSApp.mainWindow ?? NSApp.windows.first(where: { $0.isVisible }) {
-            alert.beginSheetModal(for: window, completionHandler: handle)
-        } else {
-            handle(alert.runModal())
-        }
     }
 
     // MARK: - Selection / hover / zoom

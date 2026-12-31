@@ -333,6 +333,7 @@ enum ScanCache {
                 for (i, c) in chunks.enumerated() {
                     let s = i & 1
                     free[s].wait()
+                    if Thread.current.isCancelled { return }
                     let n = compression_decode_buffer(slots[s].buf, chunkRawSize * 2, (base + c.offset).assumingMemoryBound(to: UInt8.self), c.comp, nil, COMPRESSION_LZ4)
                     slots[s].size = n
                     if n != c.raw { slots[s].error = CacheError.corrupt("chunk \(i) decodes to \(n) bytes, expected \(c.raw)") }
@@ -350,6 +351,7 @@ enum ScanCache {
             // DFS stack: (directory, children still to read)
             var stack: [(FSNode, UInt32)] = []
             stack.reserveCapacity(256)
+            var unreadablePaths = Set<String>()
             var pendingRootChildren: UInt32 = 0
             var index: UInt64 = 0
             var childBuffers: [[FSNode]] = []      // parallel to `stack`: children collected so far
@@ -398,7 +400,11 @@ enum ScanCache {
                         }
                         node.flags = flags; node.extIndex = extIndex
                         node.size = size; node.allocated = alloc; node.modified = modified
-                        if kind == .directory { node.fileCount = fileCount; node.folderCount = folderCount }
+                        if kind == .directory {
+                            node.fileCount = fileCount
+                            node.folderCount = folderCount
+                            if flags.contains(.accessDenied) { unreadablePaths.insert(DiskScanner.normalizePath(node.path)) }
+                        }
                         if needIndex { nodes.append(node) }
                         if index > 0 { childBuffers[childBuffers.count - 1].append(node) }
                         if kind == .directory && childCount > 0 {
@@ -424,7 +430,10 @@ enum ScanCache {
                 chunkIndex += 1
             }
             // Let the decoder finish (it may be blocked on a free slot).
-            if readerError != nil { for s in 0..<2 { free[s].signal() } }
+            if readerError != nil {
+                decoder.cancel()
+                for slot in free { slot.signal() }
+            }
             while decoder.isExecuting { Thread.sleep(forTimeInterval: 0.001) }
             if let e = readerError { throw e }
             guard index == header.nodeCount, stack.isEmpty, pendingRootChildren == UInt32(root.children.count) else {
@@ -438,10 +447,11 @@ enum ScanCache {
                 hardLinks[HardLinkKey(dev: l.dev, fileID: l.fileID)] = ObjectIdentifier(nodes[Int(l.nodeIndex)])
             }
             let state = DiskScanner.makeState(rootPath: header.rootPath, hardLinks: hardLinks)
+            state.unreadablePaths = unreadablePaths
             let volume = Volumes.info(forPath: header.rootPath)
             let result = ScanResult(root: root, rootPath: header.rootPath, volume: volume, isVolumeScan: header.isVolumeScan,
                                     duration: 0, fileCount: Int(root.fileCount), folderCount: Int(root.folderCount),
-                                    errorCount: Int(header.errorCount), cancelled: false, extensions: extensions,
+                                    errorCount: unreadablePaths.count, cancelled: false, extensions: extensions,
                                     nameStorage: [arena], state: state)
             return (result, header)
         }

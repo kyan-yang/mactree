@@ -55,19 +55,24 @@ enum CSVExport {
     /// progress in the status text, then installs the tree through `AppModel.loadImportedTree`.
     static func importCSV(from url: URL, window: NSWindow?) {
         let model = AppModel.shared
-        model.beginImport(name: url.lastPathComponent)
+        guard let token = model.beginImport(name: url.lastPathComponent) else { return }
         let start = Date()
         DispatchQueue.global(qos: .userInitiated).async {
             var lastReport = Date()
-            let result = CSVImporter.parse(url: url) { rows, fraction in
+            let result = CSVImporter.parse(url: url, token: token) { rows, fraction in
                 if Date().timeIntervalSince(lastReport) > 0.15 {
                     lastReport = Date()
                     DispatchQueue.main.async {
+                        guard !token.isCancelled else { return }
                         model.setStatusText("Importing \(url.lastPathComponent)… \(Format.count(rows)) rows", fraction: fraction)
                     }
                 }
             }
             DispatchQueue.main.async {
+                guard !token.isCancelled else {
+                    if case .success(let res) = result { AppModel.releaseInBackground(res) }
+                    return
+                }
                 switch result {
                 case .success(let res):
                     let text = "Imported \(url.lastPathComponent) in \(Format.seconds(Date().timeIntervalSince(start)))"
@@ -129,12 +134,14 @@ enum CSVExporter {
         func writeRow(_ n: FSNode, pathBytes: UnsafeBufferPointer<UInt8>, isDir: Bool) {
             out.appendQuoted(pathBytes)
             out.append(UInt8(ascii: ","))
-            out.append(n.size); out.append(UInt8(ascii: ","))
-            out.append(n.allocated); out.append(UInt8(ascii: ","))
+            if !n.isUnreadable { out.append(n.size) }
+            out.append(UInt8(ascii: ","))
+            if !n.isUnreadable { out.append(n.allocated) }
+            out.append(UInt8(ascii: ","))
             if n.modified > 0 { dates.append(n.modified, to: &out) }
             out.append(UInt8(ascii: ","))
             out.append(Int64(n.flags.windowsAttributes(isDirectory: isDir))); out.append(UInt8(ascii: ","))
-            if isDir {
+            if isDir && !n.isUnreadable {
                 out.append(Int64(n.fileCount)); out.append(UInt8(ascii: ","))
                 out.append(Int64(n.folderCount))
             } else {
@@ -244,7 +251,8 @@ enum CSVImportError: Error, LocalizedError {
 
 enum CSVImporter {
     /// Parses a WizTree CSV into a tree. `progress(rows, fraction)` is called every 65 536 rows.
-    static func parse(url: URL, progress: (Int, Double) -> Void) -> Result<ScanResult, Error> {
+    static func parse(url: URL, token: CancelFlag? = nil, progress: (Int, Double) -> Void) -> Result<ScanResult, Error> {
+        if token?.isCancelled == true { return .failure(CancellationError()) }
         let start = Date()
         let data: Data
         do { data = try Data(contentsOf: url, options: [.alwaysMapped]) } catch {
@@ -252,13 +260,13 @@ enum CSVImporter {
         }
         return data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Result<ScanResult, Error> in
             guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return .failure(CSVImportError.noRows) }
-            return parse(bytes: UnsafeBufferPointer(start: base, count: raw.count), start: start, progress: progress)
+            return parse(bytes: UnsafeBufferPointer(start: base, count: raw.count), start: start, token: token, progress: progress)
         }
     }
 
     private struct Columns { var name = 0, size = 1, allocated = 2, modified = 3, attributes = 4, files = 5, folders = 6 }
 
-    private static func parse(bytes: UnsafeBufferPointer<UInt8>, start: Date, progress: (Int, Double) -> Void) -> Result<ScanResult, Error> {
+    private static func parse(bytes: UnsafeBufferPointer<UInt8>, start: Date, token: CancelFlag?, progress: (Int, Double) -> Void) -> Result<ScanResult, Error> {
         var pos = 0
         let end = bytes.count
         if end >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF { pos = 3 }   // UTF-8 BOM
@@ -482,6 +490,7 @@ enum CSVImporter {
                     if fields.count > cols.allocated { r.allocated = int64(fields[cols.allocated]) }
                     if fields.count > cols.modified { r.modified = dates.parse(bytes, fields[cols.modified]) }
                     r.flags = attrs
+                    if r.isUnreadable { errors += 1 }
                     rows += 1
                     continue
                 }
@@ -536,6 +545,10 @@ enum CSVImporter {
             }
             rows += 1
             if rows & 0xFFFF == 0 {
+                if token?.isCancelled == true {
+                    if let root { FSNode.releaseTree(root) }
+                    return .failure(CancellationError())
+                }
                 let fraction = expectedRows > 0 ? min(0.98, Double(rows) / Double(expectedRows)) : min(0.98, Double(pos) / Double(max(1, end)))
                 progress(rows, fraction)
             }

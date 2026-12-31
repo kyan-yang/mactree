@@ -182,6 +182,7 @@ final class FSNode {
 
     var isDirectory: Bool { kind == .directory || kind == .fileGroup }
     var isRealDirectory: Bool { kind == .directory }
+    var isUnreadable: Bool { isRealDirectory && flags.contains(.accessDenied) }
     var isSynthetic: Bool { kind == .fileGroup || kind == .freeSpace }
     var isRoot: Bool { parent == nil }
     var itemCount: Int { Int(fileCount) + Int(folderCount) }

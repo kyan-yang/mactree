@@ -15,9 +15,10 @@ echo "== building $CLI"
 mkdir -p build/cli
 cp scripts/scan_cli.swift build/cli/main.swift
 swiftc -O -wmo -o "$CLI" build/cli/main.swift \
+    Sources/MacTree/DiskAccess.swift \
     Sources/MacTree/Scanner.swift Sources/MacTree/FSNode.swift Sources/MacTree/FileTypes.swift \
     Sources/MacTree/Volumes.swift Sources/MacTree/Formatting.swift Sources/MacTree/CSVExport.swift \
-    Sources/MacTree/ChangeTracker.swift Sources/MacTree/ScanCache.swift Sources/MacTree/ChangeMarker.swift 2>&1 | grep -E "error|warning" || true
+    Sources/MacTree/ChangeTracker.swift Sources/MacTree/ScanCache.swift Sources/MacTree/ChangeMarker.swift
 test -x "$CLI"
 
 # ---------------------------------------------------------------------------------------------------------------

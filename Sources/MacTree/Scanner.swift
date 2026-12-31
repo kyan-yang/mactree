@@ -29,7 +29,6 @@ struct ScanResult {
     /// Scanner bookkeeping (hard links, allowed volumes, skipped firmlink targets) reused by incremental rescans.
     /// nil for trees that did not come from the scanner (CSV import).
     let state: ScanState?
-    /// True when the result was produced by re-reading only the changed folders of a previous scan.
     var isIncremental: Bool = false
     /// Number of directories that were re-read by an incremental rescan (0 for a full scan).
     var rescannedFolders: Int = 0
@@ -44,6 +43,7 @@ final class ScanState {
     let extraMountPoints: [String]
     /// (device, file id) of every hard-linked file whose allocated size has been counted → the node that counts it.
     var hardLinks: [HardLinkKey: ObjectIdentifier]
+    var unreadablePaths = Set<String>()
 
     init(rootDev: UInt32, allowedDevices: Set<UInt32>, skipPaths: Set<String>, extraMountPoints: [String], hardLinks: [HardLinkKey: ObjectIdentifier]) {
         self.rootDev = rootDev; self.allowedDevices = allowedDevices; self.skipPaths = skipPaths
@@ -63,6 +63,13 @@ enum ScanError: Error, LocalizedError {
         case .cannotOpen(let p, let err): return "Cannot open \(p): \(String(cString: strerror(err)))"
         }
     }
+}
+
+final class CancelFlag {
+    private let lock = UnfairLock()
+    private var cancelled = false
+    var isCancelled: Bool { lock.withLock { cancelled } }
+    func cancel() { lock.withLock { cancelled = true } }
 }
 
 /// A tiny wrapper around `os_unfair_lock` with a stable address (the lock must never be copied).
@@ -98,8 +105,10 @@ final class DiskScanner {
     let rootPath: String
     let extensions: ExtensionTable
 
-    private let stateLock = UnfairLock()          // guards _progress and _cancelled
+    private let stateLock = UnfairLock()
     private var _progress = ScanProgress()
+    private var readFailures: Set<String> = []
+    private var staleListings: [FSNode] = []
     private var _cancelled = false
     private let startTime = Date()
 
@@ -186,18 +195,18 @@ final class DiskScanner {
 
     // MARK: - Implementation
 
-    private func run() -> Result<ScanResult, Error> {
+    private func rootMetadata() throws -> stat {
+        let fd = open(rootPath, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
+        guard fd >= 0 else { throw ScanError.cannotOpen(rootPath, errno) }
+        defer { close(fd) }
         var st = stat()
-        guard stat(rootPath, &st) == 0 else {
-            return .failure(ScanError.cannotOpen(rootPath, errno))
-        }
-        let isDir = (st.st_mode & S_IFMT) == S_IFDIR
-        guard isDir else { return .failure(ScanError.cannotOpen(rootPath, ENOTDIR)) }
-        // Probe readability of the root itself so that an unreadable root fails instead of yielding an empty tree.
-        let probe = open(rootPath, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
-        if probe < 0 { return .failure(ScanError.cannotOpen(rootPath, errno)) }
-        close(probe)
+        guard fstat(fd, &st) == 0 else { throw ScanError.cannotOpen(rootPath, errno) }
+        return st
+    }
 
+    private func run() -> Result<ScanResult, Error> {
+        let st: stat
+        do { st = try rootMetadata() } catch { return .failure(error) }
         let rootDev = UInt32(truncatingIfNeeded: st.st_dev)
         let setup = DiskScanner.setup(rootPath: rootPath, rootDev: rootDev)
         allowedDevices = setup.allowedDevices
@@ -217,14 +226,14 @@ final class DiskScanner {
         runWorkers()
 
         root.aggregate()
-        let prog = progress
         let volume = Volumes.info(forPath: rootPath)
         let state = ScanState(rootDev: rootDev, allowedDevices: allowedDevices, skipPaths: skipPaths,
                               extraMountPoints: extraMountPoints, hardLinks: hardLinks)
+        state.unreadablePaths = readFailures
         let result = ScanResult(root: root, rootPath: rootPath, volume: volume, isVolumeScan: isVolumeScan,
                                 duration: Date().timeIntervalSince(startTime),
                                 fileCount: Int(root.fileCount), folderCount: Int(root.folderCount),
-                                errorCount: prog.errors, cancelled: isCancelled, extensions: extensions,
+                                errorCount: readFailures.count, cancelled: isCancelled, extensions: extensions,
                                 nameStorage: arenaLock.withLock { arenas }, state: state)
         return .success(result)
     }
@@ -256,8 +265,6 @@ final class DiskScanner {
 
     // MARK: - Incremental rescan
 
-    /// Re-reads only the given directories of a previous scan (in place) and re-aggregates the tree.
-    ///
     /// `dirty` are directories whose own entries changed (FSEvents directory-level events), `recursive` are
     /// sub-trees that must be re-read completely (FSEvents "must scan sub-directories"). Unchanged entries keep
     /// their nodes, new directories are scanned fully, vanished sub-trees are released. The previous result's
@@ -283,6 +290,12 @@ final class DiskScanner {
         guard let state = previous.state, previous.rootPath == rootPath else {
             return .failure(ScanError.cannotOpen(rootPath, EINVAL))
         }
+        do {
+            let st = try rootMetadata()
+            guard UInt32(truncatingIfNeeded: st.st_dev) == state.rootDev else {
+                return .failure(ScanError.cannotOpen(rootPath, EXDEV))
+            }
+        } catch { return .failure(error) }
         self.previous = previous
         allowedDevices = state.allowedDevices
         skipPaths = state.skipPaths
@@ -291,25 +304,30 @@ final class DiskScanner {
         arenaLock.withLock { arenas = previous.nameStorage }
         Volumes.refreshInBackground(paths: [rootPath])
 
+        // Changing access may produce no FSEvent.
+        let root = previous.root
+        func stillUnreadable(_ path: String) -> Bool {
+            root.node(atPath: path)?.flags.contains(.accessDenied) == true
+        }
+        var unreadable = state.unreadablePaths
+        if !unreadable.allSatisfy(stillUnreadable) {
+            unreadable = DiskScanner.unreadablePaths(in: root)
+        }
+
         // Normalise: sorted, unique, no path under a recursive one (that sub-tree is re-read anyway).
         let recursiveRoots = DiskScanner.pruneNested(Set(recursive.map(DiskScanner.normalizePath)))
         var dirtyDirs = Set(dirty.map(DiskScanner.normalizePath))
+        dirtyDirs.formUnion(unreadable)
         dirtyDirs.subtract(recursiveRoots)
         if !recursiveRoots.isEmpty {
             dirtyDirs = dirtyDirs.filter { d in !recursiveRoots.contains(where: { d.hasPrefix($0 == "/" ? "/" : $0 + "/") }) }
         }
 
         var tasks: [DirTask] = []
-        var errorsBefore = 0
         func addTask(_ path: String, recursive: Bool) {
-            guard let node = previous.root.node(atPath: path), node.kind == .directory else { return }
-            var st = stat()
-            guard stat(path, &st) == 0 else { return }   // vanished: the parent's re-read drops it
-            let dev = UInt32(truncatingIfNeeded: st.st_dev)
-            if recursive { errorsBefore += DiskScanner.deniedCount(in: node) }
-            else if node.flags.contains(.accessDenied) { errorsBefore += 1 }
-            // isMountPoint: verify the device before opening — the directory may have become a mount point.
-            tasks.append(DirTask(node: node, path: path, dev: dev, entryHint: Int32(min(node.children.count, 1 << 30)),
+            guard let node = root.node(atPath: path), node.kind == .directory else { return }
+            // Workers check the current device and report inaccessible paths, even if stat fails.
+            tasks.append(DirTask(node: node, path: path, dev: state.rootDev, entryHint: Int32(min(node.children.count, 1 << 30)),
                                  isMountPoint: node.parent != nil, existing: node.children, recursive: recursive))
         }
         for p in recursiveRoots.sorted() { addTask(p, recursive: true) }
@@ -322,20 +340,29 @@ final class DiskScanner {
             pending = tasks
             runWorkers()
         }
+        // A child may have its own rescan task. Wait for all workers before detaching it.
+        for dir in staleListings {
+            releaseHardLinkClaims(in: dir)
+            FSNode.releaseTree(dir)
+        }
+        staleListings.removeAll()
         // Vanished sub-trees: release iteratively (deinit chains would overflow the stack on deep trees).
         let removed = removedTrees
         removedTrees = []
         for r in removed { FSNode.releaseTree(r) }
 
-        let root = previous.root
-        if taskCount > 0 { root.aggregate() }
-        let prog = progress
+        if tasks.contains(where: { $0.existing?.isEmpty == false || !$0.node.children.isEmpty }) {
+            root.aggregate()
+        }
+        unreadable.formUnion(readFailures)
+        unreadable = unreadable.filter(stillUnreadable)
+        state.unreadablePaths = unreadable
         let volume = Volumes.info(forPath: rootPath, name: previous.isVolumeScan ? nil : previous.volume.name)
         state.hardLinks = hardLinks
         var result = ScanResult(root: root, rootPath: rootPath, volume: volume, isVolumeScan: previous.isVolumeScan,
                                 duration: Date().timeIntervalSince(startTime),
                                 fileCount: Int(root.fileCount), folderCount: Int(root.folderCount),
-                                errorCount: max(0, previous.errorCount - errorsBefore + prog.errors),
+                                errorCount: unreadable.count,
                                 cancelled: isCancelled, extensions: extensions,
                                 nameStorage: arenaLock.withLock { arenas }, state: state)
         result.isIncremental = true
@@ -361,20 +388,19 @@ final class DiskScanner {
         return out
     }
 
-    /// Number of unreadable (`accessDenied`) directories in a sub-tree, including `node` itself.
-    static func deniedCount(in node: FSNode) -> Int {
-        var n = 0
-        node.forEachNode { if $0.kind == .directory && $0.flags.contains(.accessDenied) { n += 1 } }
-        return n
+    private static func unreadablePaths(in root: FSNode) -> Set<String> {
+        var paths: Set<String> = []
+        var stack = [root]
+        while let node = stack.popLast() {
+            if node.flags.contains(.accessDenied) { paths.insert(normalizePath(node.path)) }
+            for child in node.children where child.kind == .directory { stack.append(child) }
+        }
+        return paths
     }
 
-    /// Bookkeeping for a vanished node (incremental rescan): unreadable directories below it no longer count as
-    /// errors, and hard links it counted may be counted by another link from now on.
-    private func forgetVanished(_ node: FSNode, errors: inout Int) {
+    private func releaseHardLinkClaims(in node: FSNode) {
         node.forEachNode { n in
-            if n.kind == .directory {
-                if n.flags.contains(.accessDenied) { errors -= 1 }
-            } else if n.flags.contains(.hardLink) && n.allocated > 0 {
+            if n.flags.contains(.hardLink) && n.allocated > 0 {
                 hardLinkLock.lock()
                 if hardLinkOwners == nil {
                     var owners: [ObjectIdentifier: HardLinkKey] = [:]
@@ -473,9 +499,9 @@ final class DiskScanner {
 
     /// Per-worker progress counters, flushed to the shared counters every few directories.
     private struct LocalProgress {
-        var files = 0, folders = 0, errors = 0, dirs = 0
+        var files = 0, folders = 0, dirs = 0
         var alloc: Int64 = 0
-        var isEmpty: Bool { files == 0 && folders == 0 && errors == 0 && alloc == 0 }
+        var isEmpty: Bool { files == 0 && folders == 0 && alloc == 0 }
     }
 
     private func flush(_ p: inout LocalProgress) {
@@ -483,7 +509,6 @@ final class DiskScanner {
         stateLock.lock()
         _progress.files += p.files
         _progress.folders += p.folders
-        _progress.errors += p.errors
         _progress.allocatedBytes &+= p.alloc
         stateLock.unlock()
         p = LocalProgress()
@@ -614,27 +639,40 @@ final class DiskScanner {
             map.reserveCapacity(old.count)
             for c in old { map[c.name] = c }
             existingByName = map
-            if dir.flags.contains(.accessDenied) { local.errors -= 1 }
             dir.flags.subtract([.accessDenied, .dataless, .mountPoint])
+            dir.size = 0
+            dir.allocated = 0
+            dir.fileCount = 0
+            dir.folderCount = 0
         }
         /// Drops the previous children that were not seen again (and releases their sub-trees).
         func dropVanished(_ map: [String: FSNode]) {
             guard !map.isEmpty else { return }
             var gone: [FSNode] = []
             for (_, n) in map {
-                forgetVanished(n, errors: &local.errors)
+                releaseHardLinkClaims(in: n)
                 if n.kind == .directory { gone.append(n) }
             }
             if !gone.isEmpty { queueCond.lock(); removedTrees.append(contentsOf: gone); queueCond.unlock() }
         }
 
+        func markUnreadable(discardListing: Bool) {
+            dir.flags.insert(.accessDenied)
+            stateLock.withLock {
+                if discardListing, !dir.children.isEmpty { staleListings.append(dir) }
+                readFailures.insert(path)
+                _progress.errors = readFailures.count
+            }
+        }
+
         var dev = task.dev
         if task.isMountPoint {
             // Decide before opening (opening is what would resolve a trigger / spin up a disk image).
-            // Incremental rescan: a directory that cannot be read any more keeps its previous children; its
-            // parent's re-read (this pass or the next) drops or re-flags it.
             var st = stat()
-            guard stat(path, &st) == 0 else { return [] }
+            guard stat(path, &st) == 0 else {
+                if errno != ENOENT && errno != ENOTDIR { markUnreadable(discardListing: true) }
+                return []
+            }
             dev = UInt32(truncatingIfNeeded: st.st_dev)
             if !allowedDevices.contains(dev) {
                 dir.flags.insert(.mountPoint)
@@ -646,17 +684,13 @@ final class DiskScanner {
         let fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         if fd < 0 {
             switch errno {
-            case EACCES, EPERM:
-                dir.flags.insert(.accessDenied)
-                local.errors += 1
             case EDEADLK:
                 // dataless (iCloud-evicted) folder: its contents are not on this disk
                 dir.flags.insert(.dataless)
             case ENOENT, ENOTDIR, ELOOP:
                 break   // vanished or replaced while scanning
             default:
-                dir.flags.insert(.accessDenied)
-                local.errors += 1
+                markUnreadable(discardListing: true)
             }
             return []
         }
@@ -690,8 +724,7 @@ final class DiskScanner {
             if count < 0 {
                 if errno == EINTR { continue }
                 if errno == EDEADLK { dir.flags.insert(.dataless); break }
-                dir.flags.insert(.accessDenied)
-                local.errors += 1
+                markUnreadable(discardListing: false)
                 break
             }
             if count == 0 { break }

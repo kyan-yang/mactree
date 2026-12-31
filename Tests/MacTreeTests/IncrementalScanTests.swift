@@ -2,9 +2,142 @@ import Foundation
 import Testing
 @testable import MacTree
 
-/// Pure helpers behind incremental rescans and the scan cache (the file-system parts are exercised by
-/// `scripts/scan_cli.swift --incremental-test` / `--cache-test`).
 struct IncrementalScanTests {
+
+    @Test(.enabled(if: geteuid() != 0), arguments: [false, true])
+    func rescanRetriesUnreadableFoldersWithoutFileEvents(fromCache: Bool) throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let blocked = root.appendingPathComponent("parent/blocked")
+        let file = blocked.appendingPathComponent("inside.txt")
+        try fm.createDirectory(at: blocked, withIntermediateDirectories: true)
+        defer {
+            try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: blocked.path)
+            try? fm.removeItem(at: root)
+            if fromCache { ScanCache.remove(forRoot: root.path) }
+        }
+        try "hello".write(to: file, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: blocked.path)
+
+        func rescan(_ previous: ScanResult, dirty: [String] = [], recursive: [String] = []) throws -> ScanResult {
+            try DiskScanner(rootPath: root.path, extensions: previous.extensions)
+                .runIncrementalSynchronously(previous: previous, dirty: dirty, recursive: recursive).get()
+        }
+
+        let initial = try DiskScanner(rootPath: root.path).runSynchronously().get()
+        try #require(initial.errorCount == 1)
+        try #require(initial.fileCount == 0)
+
+        let previous: ScanResult
+        if fromCache {
+            let stale = ScanResult(root: initial.root, rootPath: root.path, volume: initial.volume, isVolumeScan: false,
+                                   duration: 0, fileCount: 0, folderCount: initial.folderCount, errorCount: 0, cancelled: false,
+                                   extensions: initial.extensions, nameStorage: initial.nameStorage, state: initial.state)
+            _ = try ScanCache.write(stale, eventId: 1)
+            (previous, _) = try ScanCache.load(rootPath: root.path)
+            #expect(previous.errorCount == 1)
+        } else {
+            let dirty = try rescan(initial, dirty: [blocked.path])
+            #expect(dirty.errorCount == 1)
+            previous = try rescan(dirty, recursive: [blocked.deletingLastPathComponent().path])
+            #expect(previous.errorCount == 1)
+        }
+
+        let denied = try rescan(previous)
+        #expect(denied.errorCount == 1)
+        #expect(denied.root.node(atPath: blocked.path)?.flags.contains(.accessDenied) == true)
+
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: blocked.path)
+        let recovered = try rescan(denied)
+        #expect(recovered.errorCount == 0)
+        #expect(recovered.root.node(atPath: blocked.path)?.flags.contains(.accessDenied) == false)
+        #expect(recovered.root.node(atPath: file.path)?.size == 5)
+        #expect(recovered.fileCount == 1)
+        #expect(recovered.rescannedFolders == 1)
+        #expect(try rescan(recovered).rescannedFolders == 0)
+    }
+
+    @Test(.enabled(if: geteuid() != 0))
+    func losingReadAccessRemovesOldFilesAndTotalsUntilRetry() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let folder = root.appendingPathComponent("private")
+        let file = folder.appendingPathComponent("one/two.txt")
+        try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        defer {
+            try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+            try? fm.removeItem(at: root)
+        }
+        try "hidden".write(to: file, atomically: true, encoding: .utf8)
+        let first = try DiskScanner(rootPath: root.path).runSynchronously().get()
+        try #require(first.root.size == 6)
+        try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: folder.path)
+        let denied = try DiskScanner(rootPath: root.path, extensions: first.extensions)
+            .runIncrementalSynchronously(previous: first, dirty: [folder.path], recursive: []).get()
+        #expect(denied.errorCount == 1)
+        #expect(denied.root.node(atPath: folder.path)?.flags.contains(.accessDenied) == true)
+        #expect(denied.root.node(atPath: file.path) == nil)
+        #expect(denied.root.size == 0)
+        #expect(denied.root.allocated == 0)
+        #expect(denied.fileCount == 0)
+        #expect(denied.folderCount == 1)
+
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        let retry = try DiskScanner(rootPath: root.path, extensions: denied.extensions)
+            .runIncrementalSynchronously(previous: denied, dirty: [], recursive: []).get()
+        #expect(retry.errorCount == 0)
+        #expect(retry.root.node(atPath: file.path)?.size == 6)
+        #expect(retry.fileCount == 1)
+        #expect(retry.folderCount == 2)
+    }
+
+    @Test(.enabled(if: geteuid() != 0))
+    func rescanRejectsAnUnreadableRootEvenWithNoFileEvents() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: root, withIntermediateDirectories: false)
+        defer {
+            try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path)
+            try? fm.removeItem(at: root)
+        }
+        let first = try DiskScanner(rootPath: root.path).runSynchronously().get()
+        try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: root.path)
+        let next = DiskScanner(rootPath: root.path, extensions: first.extensions)
+            .runIncrementalSynchronously(previous: first, dirty: [], recursive: [])
+        guard case .failure(let error) = next,
+              case .cannotOpen(let path, let code) = error as? ScanError else {
+            Issue.record("The cached tree was returned as a current, readable scan.")
+            return
+        }
+        #expect(path == root.path)
+        #expect(code == EACCES || code == EPERM)
+    }
+
+    @Test(.enabled(if: geteuid() != 0))
+    func removingOneUnreadableFolderKeepsTheOtherInTheCount() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let gone = root.appendingPathComponent("gone")
+        let kept = root.appendingPathComponent("kept")
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer {
+            try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: gone.path)
+            try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: kept.path)
+            try? fm.removeItem(at: root)
+        }
+        for folder in [gone, kept] {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0])
+        }
+        let initial = try DiskScanner(rootPath: root.path).runSynchronously().get()
+        try #require(initial.errorCount == 2)
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: gone.path)
+        try fm.removeItem(at: gone)
+        let updated = try DiskScanner(rootPath: root.path, extensions: initial.extensions)
+            .runIncrementalSynchronously(previous: initial, dirty: [kept.path], recursive: [root.path]).get()
+        #expect(updated.errorCount == 1)
+        #expect(updated.root.node(atPath: gone.path) == nil)
+        #expect(updated.root.node(atPath: kept.path)?.flags.contains(.accessDenied) == true)
+    }
 
     @Test func normalizePathStripsTrailingSlashes() {
         #expect(DiskScanner.normalizePath("/Users/alice/") == "/Users/alice")
@@ -103,6 +236,30 @@ struct IncrementalScanTests {
         // the hard link is attributed to the loaded f1 node
         let owner = try #require(loaded.state?.hardLinks[HardLinkKey(dev: 1, fileID: 42)])
         #expect(owner == ObjectIdentifier(lbig.children[0]))
+    }
+
+    @Test func csvDistinguishesUnreadableFoldersFromEmptyOnes() throws {
+        let root = FSNode(name: "/Example", parent: nil, kind: .directory)
+        let blocked = FSNode(name: "Blocked", parent: root, kind: .directory)
+        let empty = FSNode(name: "Empty", parent: root, kind: .directory)
+        blocked.flags.insert(.accessDenied)
+        root.children = [blocked, empty]
+        root.aggregate()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".csv")
+        defer { try? FileManager.default.removeItem(at: url) }
+        _ = try CSVExporter.write(root: root, to: url, progress: { _ in }).get()
+        let rows = try String(contentsOf: url, encoding: .utf8).split(whereSeparator: \.isNewline)
+        let unknown = try #require(rows.first { $0.contains("/Blocked/") })
+        let known = try #require(rows.first { $0.contains("/Empty/") })
+        #expect(unknown.contains("\",,,,"))
+        #expect(unknown.hasSuffix(",,"))
+        #expect(known.contains("\",0,0,"))
+        #expect(known.hasSuffix(",0,0"))
+
+        let imported = try CSVImporter.parse(url: url, progress: { _, _ in }).get()
+        #expect(imported.errorCount == 1)
+        #expect(imported.root.child(named: "Blocked")?.isUnreadable == true)
+        #expect(imported.root.child(named: "Empty")?.isUnreadable == false)
     }
 
     @Test func csvImporterRejectsGarbageAndSurvivesTrailingQuote() throws {
