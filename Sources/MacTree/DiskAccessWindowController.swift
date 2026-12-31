@@ -6,6 +6,7 @@ final class DiskAccessWindowController: NSWindowController {
     private let canDrag = DiskAccess.supportsDrag && Bundle.main.bundleURL.pathExtension == "app"
     private let openURL: (URL) -> Bool
     private var openedSettings = false
+    private var hint: DiskAccessHint?
 
     init(access: DiskAccess, openURL: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) }) {
         self.openURL = openURL
@@ -20,17 +21,8 @@ final class DiskAccessWindowController: NSWindowController {
         window.isReleasedWhenClosed = false
         window.center()
         super.init(window: window)
-        let icon: NSImageView
-        if canDrag {
-            icon = DraggableAppIcon()
-            let help = "Drag to the Full Disk Access list in System Settings"
-            icon.toolTip = help
-            icon.setAccessibilityLabel(Bundle.main.bundleURL.lastPathComponent)
-            icon.setAccessibilityHelp(help)
-        } else {
-            icon = NSImageView()
-            icon.setAccessibilityElement(false)
-        }
+        let icon = NSImageView()
+        icon.setAccessibilityElement(false)
         icon.image = NSApp.applicationIconImage
         icon.imageScaling = .scaleProportionallyUpOrDown
         let title = NSTextField(labelWithString: "MacTree needs Full Disk Access")
@@ -64,17 +56,23 @@ final class DiskAccessWindowController: NSWindowController {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    override func close() {
+        hint?.dismiss()
+        super.close()
+    }
+
     func update(_ access: DiskAccess) {
+        hint?.dismiss()
+        hint = nil
         window?.hidesOnDeactivate = false
         if access == .unverified {
             message.stringValue = "MacTree couldn’t verify access. Check that it’s on in System Settings, then reopen MacTree."
         } else if !DiskAccess.supportsDrag {
             message.stringValue = "Turn on MacTree, or click + to add it.\nAccess to individual folders isn’t enough."
         } else if openedSettings {
-            let add = canDrag ? "Drag the icon above to Full Disk Access or use +." : "Turn on MacTree, or click + to add it."
-            message.stringValue = "\(add)\nIf it’s already on, quit and reopen MacTree."
+            message.stringValue = "Turn on MacTree in Full Disk Access.\nIf it’s already on, quit and reopen MacTree."
         } else {
-            message.stringValue = "Turn on MacTree to measure protected folders.\nIf MacTree isn’t listed, click + to add it."
+            message.stringValue = "Turn on MacTree to measure protected folders.\nIf it’s missing from the list, use + to add it."
         }
     }
 
@@ -86,47 +84,9 @@ final class DiskAccessWindowController: NSWindowController {
             return
         }
         openedSettings = true
-    }
-}
-
-private final class DraggableAppIcon: NSImageView, NSDraggingSource {
-    private var press: NSEvent?
-
-    override var mouseDownCanMoveWindow: Bool { false }
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override func resetCursorRects() {
-        addCursorRect(bounds, cursor: .openHand)
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        press = event
-        alphaValue = 0.65
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        press = nil
-        alphaValue = 1
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        guard let press, let image else { return }
-        let start = press.locationInWindow
-        let point = event.locationInWindow
-        guard hypot(point.x - start.x, point.y - start.y) >= 3 else { return }
-        self.press = nil
-        let item = NSDraggingItem(pasteboardWriter: Bundle.main.bundleURL as NSURL)
-        item.setDraggingFrame(bounds, contents: image)
-        let session = beginDraggingSession(with: [item], event: press, source: self)
-        session.animatesToStartingPositionsOnCancelOrFail = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    }
-
-    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        context == .outsideApplication ? .generic : []
-    }
-
-    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
-        alphaValue = 1
+        if canDrag {
+            hint?.dismiss()
+            hint = DiskAccessHint()
+        }
     }
 }
