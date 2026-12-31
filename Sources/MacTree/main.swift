@@ -28,7 +28,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidBecomeActive(_ notification: Notification) {
         guard controller != nil else { return }
-        FullDiskAccessPanel.dismiss()
         updateAccess()
     }
 
@@ -55,7 +54,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         if mainWindowController != nil { return true }
         let setup = controller as? DiskAccessWindowController
-        FullDiskAccessPanel.dismiss()
         NSApp.appearance = AppModel.shared.options.colorTheme.appearance
         MenuBuilder.installMainMenu()
         let main = MainWindowController()
@@ -310,7 +308,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        FullDiskAccessPanel.dismiss()
         mainWindowController?.model.cancelScan()
         mainWindowController?.saveWindowState()
     }

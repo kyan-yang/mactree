@@ -3,9 +3,12 @@ import AppKit
 final class DiskAccessWindowController: NSWindowController {
     private let message = NSTextField(wrappingLabelWithString: "")
     private let button = NSButton(title: "Open System Settings…", target: nil, action: nil)
+    private let canDrag = DiskAccess.supportsDrag && Bundle.main.bundleURL.pathExtension == "app"
+    private let openURL: (URL) -> Bool
     private var openedSettings = false
 
-    init(access: DiskAccess) {
+    init(access: DiskAccess, openURL: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) }) {
+        self.openURL = openURL
         let window = MacTreeWindow(contentRect: NSRect(x: 0, y: 0, width: 378, height: 238),
                                    styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
         window.title = "MacTree"
@@ -17,10 +20,19 @@ final class DiskAccessWindowController: NSWindowController {
         window.isReleasedWhenClosed = false
         window.center()
         super.init(window: window)
-        let icon = NSImageView()
+        let icon: NSImageView
+        if canDrag {
+            icon = DraggableAppIcon()
+            let help = "Drag to the Full Disk Access list in System Settings"
+            icon.toolTip = help
+            icon.setAccessibilityLabel(Bundle.main.bundleURL.lastPathComponent)
+            icon.setAccessibilityHelp(help)
+        } else {
+            icon = NSImageView()
+            icon.setAccessibilityElement(false)
+        }
         icon.image = NSApp.applicationIconImage
         icon.imageScaling = .scaleProportionallyUpOrDown
-        icon.setAccessibilityElement(false)
         let title = NSTextField(labelWithString: "MacTree needs Full Disk Access")
         title.font = .systemFont(ofSize: 17, weight: .semibold)
         message.alignment = .center
@@ -57,9 +69,10 @@ final class DiskAccessWindowController: NSWindowController {
         if access == .unverified {
             message.stringValue = "MacTree couldn’t verify access. Check that it’s on in System Settings, then reopen MacTree."
         } else if !DiskAccess.supportsDrag {
-            message.stringValue = "Choose MacTree and allow Full Disk Access. Access to individual folders won’t unlock MacTree."
+            message.stringValue = "Turn on MacTree, or click + to add it.\nAccess to individual folders isn’t enough."
         } else if openedSettings {
-            message.stringValue = "Turn on MacTree in Full Disk Access. Use + if it’s missing. If it’s on, quit and reopen MacTree."
+            let add = canDrag ? "Drag the icon above to Full Disk Access or use +." : "Turn on MacTree, or click + to add it."
+            message.stringValue = "\(add)\nIf it’s already on, quit and reopen MacTree."
         } else {
             message.stringValue = "Turn on MacTree to measure protected folders.\nIf MacTree isn’t listed, click + to add it."
         }
@@ -67,12 +80,53 @@ final class DiskAccessWindowController: NSWindowController {
 
     @objc private func openSettings() {
         window?.hidesOnDeactivate = true
-        guard NSWorkspace.shared.open(DiskAccess.settingsURL) else {
+        guard openURL(DiskAccess.settingsURL) else {
             window?.hidesOnDeactivate = false
             message.stringValue = "Open System Settings › Privacy & Security › Full Disk Access and turn on MacTree."
             return
         }
         openedSettings = true
-        if DiskAccess.supportsDrag { FullDiskAccessPanel.show() }
+    }
+}
+
+private final class DraggableAppIcon: NSImageView, NSDraggingSource {
+    private var press: NSEvent?
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .openHand)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        press = event
+        alphaValue = 0.65
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        press = nil
+        alphaValue = 1
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let press, let image else { return }
+        let start = press.locationInWindow
+        let point = event.locationInWindow
+        guard hypot(point.x - start.x, point.y - start.y) >= 3 else { return }
+        self.press = nil
+        let item = NSDraggingItem(pasteboardWriter: Bundle.main.bundleURL as NSURL)
+        item.setDraggingFrame(bounds, contents: image)
+        let session = beginDraggingSession(with: [item], event: press, source: self)
+        session.animatesToStartingPositionsOnCancelOrFail = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
+
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        context == .outsideApplication ? .generic : []
+    }
+
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        alphaValue = 1
     }
 }

@@ -20,6 +20,46 @@ struct FirstLaunchTests {
         }
     }
 
+    @Test func oneClickOpensFullDiskAccessAndReturningWithoutAccessKeepsSetup() throws {
+        _ = NSApplication.shared
+        var opened: [String] = []
+        let gate = DiskAccessWindowController(access: .required) { url in
+            opened.append(url.absoluteString)
+            return true
+        }
+        defer { gate.close() }
+        let window = try #require(gate.window)
+        let content = try #require(window.contentView)
+        let button = try #require(visibleButtons(in: content).first)
+        button.performClick(nil)
+        #expect(opened == ["x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles"])
+        #expect(window.hidesOnDeactivate)
+        #expect(window.attachedSheet == nil)
+
+        gate.update(.required)
+        #expect(!window.hidesOnDeactivate)
+        #expect(visibleButtons(in: content).map(\.title) == ["Open System Settings…"])
+        #expect(button.isEnabled)
+    }
+
+    @Test func failedSettingsLaunchLeavesTheButtonAvailableForRetry() throws {
+        _ = NSApplication.shared
+        var attempts = 0
+        let gate = DiskAccessWindowController(access: .unverified) { _ in
+            attempts += 1
+            return attempts > 1
+        }
+        defer { gate.close() }
+        let window = try #require(gate.window)
+        let content = try #require(window.contentView)
+        let button = try #require(visibleButtons(in: content).first)
+        button.performClick(nil)
+        #expect(!window.hidesOnDeactivate)
+        button.performClick(nil)
+        #expect(attempts == 2)
+        #expect(window.hidesOnDeactivate)
+    }
+
     @Test func protectedFileMustOpenBeforeMacTreeCanRun() {
         #expect(DiskAccess.check(macOSMajor: 26) { _ in 0 } == .granted)
         #expect(DiskAccess.check(macOSMajor: 26) { _ in EPERM } == .required)
