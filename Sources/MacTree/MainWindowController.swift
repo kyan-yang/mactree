@@ -84,7 +84,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
     private var wheelAccumulator: CGFloat = 0
 
     /// The tree grid's share of the height it splits with the treemap.
-    private static let gridShare: CGFloat = 0.65
+    private static let gridShare: CGFloat = 0.52
 
     private static func defaultContentSize(on screen: NSScreen?) -> NSSize {
         let available = screen.map { NSWindow.contentRect(forFrameRect: $0.visibleFrame, styleMask: .titled).height } ?? 700
