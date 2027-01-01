@@ -16,7 +16,7 @@ final class PermissionDemo: NSView {
         let frame = screen.frame
         let list = placement.list.offsetBy(dx: -frame.minX, dy: -frame.minY)
         origin = CGPoint(x: placement.frame.midX - frame.minX, y: placement.frame.maxY - frame.minY - 24)
-        drop = CGPoint(x: list.midX + 18, y: list.midY + 9)
+        drop = CGPoint(x: placement.drop.x - frame.minX, y: placement.drop.y - frame.minY)
         super.init(frame: CGRect(origin: .zero, size: frame.size))
         wantsLayer = true
         setAccessibilityElement(false)
