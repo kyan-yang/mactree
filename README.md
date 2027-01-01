@@ -10,7 +10,7 @@ Fast, open-source macOS disk-space analyzer inspired by [WizTree](https://www.di
 
 ## Install
 
-Requires macOS 13+ and Xcode Command Line Tools (`xcode-select --install`). Building from source takes ~20 seconds and skips Gatekeeper warnings:
+Requires macOS 13+ and Xcode Command Line Tools (`xcode-select --install`). Building from source takes about 30 seconds the first time and about 6 after that, and skips Gatekeeper warnings:
 
 ```bash
 git clone https://github.com/kyan-yang/mactree.git

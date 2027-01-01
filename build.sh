@@ -14,9 +14,24 @@ for arg in "$@"; do
   esac
 done
 
-scripts/swift.sh build -c release
-BIN=$(scripts/swift.sh build -c release --show-bin-path)/MacTree
-test -f "$BIN"
+# Call swiftc directly. SwiftPM keeps a private copy of the compiled system modules in
+# every clone and optimizes on one core. This shares the user's module cache and uses
+# every core, which measured 6 s against 14 s. Scan times are the same.
+VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Resources/Info.plist)
+MIN_MACOS=$(/usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" Resources/Info.plist)
+ARCH=$(uname -m)
+TARGET="$ARCH-apple-macosx$MIN_MACOS"
+ROOT=$PWD
+BIN=$ROOT/build/obj/MacTree
+echo "Building MacTree $VERSION. The first build on a Mac also compiles Apple's frameworks and can take a minute."
+rm -rf build/obj
+mkdir -p build/obj
+(
+  cd build/obj
+  xcrun swiftc -Ounchecked -enable-batch-mode -j "$(sysctl -n hw.ncpu)" -target "$TARGET" \
+    -module-name MacTree -c "$ROOT"/Sources/MacTree/*.swift
+  xcrun swiftc -target "$TARGET" -Xlinker -dead_strip -o "$BIN" ./*.o
+)
 
 APP=build/MacTree.app
 rm -rf "$APP"
@@ -41,8 +56,6 @@ codesign --verify --deep --strict "$APP"
 echo "Built $APP"
 
 if [ "$ZIP" -eq 1 ]; then
-  VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Resources/Info.plist)
-  ARCH=$(uname -m)
   ARCHIVE="build/MacTree-v${VERSION}-macos-${ARCH}.zip"
   rm -f "$ARCHIVE"
   COPYFILE_DISABLE=1 ditto --norsrc -c -k --keepParent "$APP" "$ARCHIVE"
@@ -51,6 +64,7 @@ if [ "$ZIP" -eq 1 ]; then
 fi
 
 if [ "$INSTALL" -eq 1 ]; then
+  pkill -x MacTree || true   # a running copy can't use the access granted to its replacement
   rm -rf /Applications/MacTree.app
   cp -R "$APP" /Applications/MacTree.app
   echo "Installed /Applications/MacTree.app"
