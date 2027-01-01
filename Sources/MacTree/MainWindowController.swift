@@ -996,7 +996,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
 
 /// Text shown in the header box and About tab.
 enum AboutInfo {
-    static let version = "1.0.0"
+    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
     static let title = "MacTree v\(version)"
     static let website = "github.com/kyan-yang/mactree"
     static let license = "MIT License — Native macOS disk analyzer"

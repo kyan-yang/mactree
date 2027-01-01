@@ -19,11 +19,11 @@ cd mactree && ./build.sh --install
 
 To update later, run `git pull && ./build.sh --install` (or check **MacTree ▸ Check for Updates…**). An ad-hoc signed Apple Silicon zip is also on [Releases](https://github.com/kyan-yang/mactree/releases) if you prefer not to build (`xattr -cr /Applications/MacTree.app`).
 
-On first launch, click **Open System Settings…** and drag MacTree into the **Full Disk Access** list. On macOS 27.3 and later, enable Full Disk Access for MacTree in Settings instead. Choose **Quit & Reopen** if macOS asks.
+On first launch, click **Open System Settings…** and drag MacTree into the **Full Disk Access** list. On macOS 27.3 and later, enable Full Disk Access for MacTree in Settings instead. Choose **Quit & Reopen** if macOS asks. MacTree isn't signed with an Apple Developer ID, so macOS asks for access again after each update.
 
 ## How it works
 
-MacTree reads directories in bulk via `getattrlistbulk(2)` across parallel workers into 96-byte nodes with names in a bump arena—scanning `/Applications` (318k files, 30k folders, 27.5 GB allocated) in ~1.4 s on an Apple M5 with a 0-byte diff against `du -sk`. MacTree caches finished scans on disk (LZ4) and uses FSEvents to mark deleted or modified files. Press `F5` to rescan changed folders and retry any that MacTree couldn’t read. It also supports query filters (`*.mp4 | *.mkv >100m`, `/regex`, size/date predicates) and imports/exports WizTree CSVs.
+MacTree reads directories in bulk via `getattrlistbulk(2)` across parallel workers into 96-byte nodes with names in a bump arena—scanning `/Applications` (318k files, 30k folders, 27.5 GB allocated) in ~1.4 s on an Apple M5 with a 0-byte diff against `du -sk`. MacTree caches finished scans on disk (LZ4) and uses FSEvents to mark deleted or modified files. APFS clones are counted in full, as `du` does, so a whole-disk total can exceed the space macOS reports as used. Press `F5` to rescan changed folders and retry any that MacTree couldn’t read. It also supports query filters (`*.mp4 | *.mkv >100m`, `/regex`, size/date predicates) and imports/exports WizTree CSVs.
 
 ## License
 
