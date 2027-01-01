@@ -10,6 +10,7 @@ struct HintPlacement {
     let list: CGRect
     /// Center of the row where the example lands.
     let drop: CGPoint
+    /// 40 on a Retina display, 42 on a 1x display.
     static let rowHeight: CGFloat = 40
 
     init?(settings: CGRect, visible: CGRect) {
@@ -24,7 +25,6 @@ struct HintPlacement {
         let card = CGRect(origin: CGPoint(x: center - Self.cardSize.width / 2, y: y), size: Self.cardSize)
         guard visible.contains(card), card.minX >= left + 38, card.maxX <= right - 46 else { return nil }
 
-        // End on a row divider, so the outline never cuts through an app.
         let upper = settings.maxY - 121
         let rows = min(5, floor((upper - card.maxY - 18) / Self.rowHeight))
         guard rows >= 3 else { return nil }
