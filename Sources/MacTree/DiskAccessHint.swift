@@ -1,31 +1,38 @@
 import AppKit
 import QuartzCore
 
-/// Screen coordinates in points. The list estimate is a visual hint only.
+/// Screen coordinates in points. An app can't read another app's layout without
+/// Accessibility access, so the list position comes from the window frame. The offsets
+/// were measured in System Settings on macOS 26.6. Earlier versions are unmeasured.
 struct HintPlacement {
     static let cardSize = CGSize(width: 320, height: 106)
     let frame: CGRect
     let list: CGRect
+    /// Center of the row where the example lands.
+    let drop: CGPoint
+    /// Measured 40 on a Retina MacBook Pro and 42 on a 1x test Mac.
+    static let rowHeight: CGFloat = 40
 
     init?(settings: CGRect, visible: CGRect) {
         let visibleWindow = settings.intersection(visible)
         guard visibleWindow.width >= 580, visibleWindow.height >= 420 else { return nil }
 
         // Align to the permission pane, leaving the sidebar and switch column usable.
-        let sidebar = min(238, round(settings.width * 0.33))
-        let left = settings.minX + sidebar + 10
-        let right = settings.maxX - 18
+        let left = settings.minX + 243
+        let right = settings.maxX - 20
         let center = round((left + right) / 2)
         let y = max(settings.minY - 16 - Self.cardSize.height, visible.minY + 12)
         let card = CGRect(origin: CGPoint(x: center - Self.cardSize.width / 2, y: y), size: Self.cardSize)
         guard visible.contains(card), card.minX >= left + 38, card.maxX <= right - 46 else { return nil }
 
-        let upper = min(settings.maxY - 118, visible.maxY - 12)
-        let lower = max(upper - 224, card.maxY + 18)
-        let destination = CGRect(x: left, y: lower, width: right - left, height: upper - lower)
-        guard upper - lower >= 100, visible.contains(destination) else { return nil }
+        let upper = settings.maxY - 121
+        let rows = min(5, floor((upper - card.maxY - 18) / Self.rowHeight))
+        guard rows >= 3 else { return nil }
+        let destination = CGRect(x: left, y: upper - rows * Self.rowHeight, width: right - left, height: rows * Self.rowHeight)
+        guard visible.contains(destination) else { return nil }
         frame = card
         list = destination
+        drop = CGPoint(x: destination.midX + 18, y: upper - (floor(rows / 2) + 0.5) * Self.rowHeight)
     }
 }
 

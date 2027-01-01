@@ -62,6 +62,14 @@ struct DiskAccessHintTests {
         #expect(guide.frame.maxY == window.minY - 16)
     }
 
+    /// Frames read from System Settings on macOS 26.6 through Accessibility.
+    @Test func outlineMatchesTheMeasuredListAndEndsOnARow() throws {
+        let window = CGRect(x: 721, y: 281, width: 723, height: 625)
+        let p = try #require(HintPlacement(settings: window, visible: CGRect(x: 0, y: 33, width: 1512, height: 916)))
+        #expect(p.list == CGRect(x: 964, y: 585, width: 460, height: 200))
+        #expect(p.drop.y == 685) // center of the third row
+    }
+
     @Test func onAShortDisplayTheCardClearsTheDropAreaAndTheSwitches() throws {
         let screen = CGRect(x: 0, y: 72, width: 1280, height: 700)
         let settings = CGRect(x: 150, y: 0, width: 723, height: 610)

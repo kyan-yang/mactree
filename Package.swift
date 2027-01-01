@@ -7,8 +7,7 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "MacTree",
-            path: "Sources/MacTree",
-            swiftSettings: [.unsafeFlags(["-Ounchecked", "-wmo"], .when(configuration: .release))]
+            path: "Sources/MacTree"
         ),
         .testTarget(
             name: "MacTreeTests",

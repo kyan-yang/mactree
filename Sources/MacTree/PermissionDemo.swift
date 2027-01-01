@@ -16,7 +16,7 @@ final class PermissionDemo: NSView {
         let frame = screen.frame
         let list = placement.list.offsetBy(dx: -frame.minX, dy: -frame.minY)
         origin = CGPoint(x: placement.frame.midX - frame.minX, y: placement.frame.maxY - frame.minY - 24)
-        drop = CGPoint(x: list.midX + 18, y: list.midY + 9)
+        drop = CGPoint(x: placement.drop.x - frame.minX, y: placement.drop.y - frame.minY)
         super.init(frame: CGRect(origin: .zero, size: frame.size))
         wantsLayer = true
         setAccessibilityElement(false)
@@ -48,9 +48,9 @@ final class PermissionDemo: NSView {
         fade.frame = outline.bounds
         fade.startPoint = CGPoint(x: 0.5, y: 1)
         fade.endPoint = CGPoint(x: 0.5, y: 0)
-        fade.colors = [NSColor.black.cgColor, NSColor.black.withAlphaComponent(0.86).cgColor,
-                       NSColor.black.withAlphaComponent(0.12).cgColor]
-        fade.locations = [0, 0.43, 1]
+        // Row heights and the number of apps vary, so the outline has no visible bottom edge.
+        fade.colors = [NSColor.black.cgColor, NSColor.black.withAlphaComponent(0.86).cgColor, NSColor.clear.cgColor]
+        fade.locations = [0, 0.43, 0.96]
         outline.mask = fade
         outline.addSublayer(line)
         layer?.addSublayer(outline)

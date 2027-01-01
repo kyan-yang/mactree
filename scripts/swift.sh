@@ -4,7 +4,7 @@
 # the installed host-major SDK when CLT is active.
 set -euo pipefail
 developer=$(xcode-select -p)
-case "${1:-}" in build|test) ;; *) exec swift "$@" ;; esac
+[[ ${1:-} == test ]] || exec swift "$@"
 if [[ $developer != */CommandLineTools ]]; then
   exec swift "$@"
 fi
