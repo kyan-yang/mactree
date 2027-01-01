@@ -83,8 +83,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
     private var wheelMonitor: Any?
     private var wheelAccumulator: CGFloat = 0
 
+    /// The tree grid's share of the height it splits with the treemap.
+    private static let gridShare: CGFloat = 0.65
+
+    private static func defaultContentSize(on screen: NSScreen?) -> NSSize {
+        let available = screen.map { NSWindow.contentRect(forFrameRect: $0.visibleFrame, styleMask: .titled).height } ?? 700
+        return NSSize(width: 1192, height: min(700, available))
+    }
+
     init() {
-        let window = MacTreeWindow(contentRect: NSRect(x: 0, y: 0, width: 1192, height: 620),
+        let window = MacTreeWindow(contentRect: NSRect(origin: .zero, size: Self.defaultContentSize(on: .main)),
                                    styleMask: [.titled, .closable, .miniaturizable, .resizable],
                                    backing: .buffered, defer: false)
         window.title = "MacTree"
@@ -118,12 +126,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
         applyInitialSplitPositions()
     }
 
-    /// First launch: tree grid ≈ 60% of the height, file types panel ≈ 270 px wide (like WizTree's defaults).
+    /// First launch: the grid takes `gridShare` of the height, and the file types panel is about 270 px wide.
     private func applyInitialSplitPositions() {
         let d = UserDefaults.standard
         if d.object(forKey: "NSSplitView Subview Frames MacTreeVSplit") == nil {
             let h = verticalSplit.bounds.height
-            if h > 100 { verticalSplit.setPosition(floor(h * 0.60), ofDividerAt: 0) }
+            if h > 100 { verticalSplit.setPosition(floor(h * Self.gridShare), ofDividerAt: 0) }
         }
         if d.object(forKey: "NSSplitView Subview Frames MacTreeHSplit") == nil {
             let w = horizontalSplit.bounds.width
@@ -856,10 +864,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, MacTreeA
             self.model.filter = FilterSpec()
             self.model.options = Options()
             if let w = self.window {
-                self.verticalSplit.setPosition(floor(self.verticalSplit.bounds.height * 0.60), ofDividerAt: 0)
-                self.horizontalSplit.setPosition(self.horizontalSplit.bounds.width - 272, ofDividerAt: 0)
-                w.setContentSize(NSSize(width: 1192, height: 620))
+                w.setContentSize(Self.defaultContentSize(on: w.screen))
                 w.center()
+                w.layoutIfNeeded()
+                self.verticalSplit.setPosition(floor(self.verticalSplit.bounds.height * Self.gridShare), ofDividerAt: 0)
+                self.horizontalSplit.setPosition(self.horizontalSplit.bounds.width - 272, ofDividerAt: 0)
             }
         }
     }
