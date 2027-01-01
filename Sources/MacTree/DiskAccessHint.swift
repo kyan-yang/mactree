@@ -10,7 +10,7 @@ struct HintPlacement {
     let list: CGRect
     /// Center of the row where the example lands.
     let drop: CGPoint
-    /// 40 on a Retina display, 42 on a 1x display.
+    /// Measured 40 on a Retina MacBook Pro and 42 on a 1x test Mac.
     static let rowHeight: CGFloat = 40
 
     init?(settings: CGRect, visible: CGRect) {
